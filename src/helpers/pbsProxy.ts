@@ -19,6 +19,19 @@ export const formatTelegramTwitterPostPhotoUrl = (url: string, isTelegram: boole
   }
 };
 
+/* WhatsApp skips og:image files over ~600KB, and ?name=orig is often larger */
+export const formatWhatsAppTwitterPostPhotoUrl = (url: string, isWhatsApp: boolean): string => {
+  if (!isWhatsApp || !url) return url;
+  try {
+    const u = new URL(url);
+    if (u.hostname !== 'pbs.twimg.com' || !u.pathname.includes('/media/')) return url;
+    u.searchParams.set('name', 'medium');
+    return u.toString();
+  } catch {
+    return url;
+  }
+};
+
 export const proxyTwitterPostPhotoUrl = (url: string, enabled: boolean): string => {
   const domain = getPbsProxyDomain();
   if (!enabled || !domain || !url) return url;
