@@ -109,6 +109,38 @@ describe('ClientTransaction indices extraction', () => {
     expect(consoleLogs).toContain('Indices: 0,13,31,41');
   });
 
+  test('reads the SVG frames when the page adds loading-x-anim style and wrapper elements', async () => {
+    // Late November 2026 x.com added <style id="loading-x-anim-css"> in <head> and wraps the
+    // frames in <div id="loading-x-anim-svgs">. Both match a bare `loading-x-anim` prefix and
+    // come first in document order, which broke frame lookup with "Couldn't find path 'd'".
+    const firstFrame = '<svg viewBox="0 0 24 24" id="loading-x-anim-0"';
+    expect(homeHtml).toContain(firstFrame);
+    const lastFrameEnd = homeHtml.indexOf('</svg>', homeHtml.indexOf('id="loading-x-anim-3"')) + 6;
+    const wrapped =
+      homeHtml.slice(0, homeHtml.indexOf(firstFrame)) +
+      '<div id="loading-x-anim-svgs">' +
+      homeHtml.slice(homeHtml.indexOf(firstFrame), lastFrameEnd) +
+      '</div>' +
+      homeHtml.slice(lastFrameEnd);
+    const page = wrapped.replace(
+      '</head>',
+      '<style id="loading-x-anim-css">.r-fjpei{visibility:hidden}</style></head>'
+    );
+    expect(page).toContain('id="loading-x-anim-css"');
+    serve({
+      [HOME_URL]: page,
+      [ENTRY_URL]: currentEntryJs,
+      [ASSET('DY5yQU7B.js')]: middlewareChunk,
+      [ASSET('DFhr1Vbc.js')]: registryChunk,
+      [ASSET('BmFofgsP.js')]: generatorChunk
+    });
+
+    await ClientTransaction.create();
+    expect(consoleLogs.find(l => l.startsWith('Animation key: '))).toBe(
+      'Animation key: 838a540f5c28f5c28f5c0428f5c28f5c290428f5c28f5c290f5c28f5c28f5c00'
+    );
+  });
+
   test('still reads sign.o-*.js referenced directly from the entry (older layout)', async () => {
     const entryName = 'entry-client-legacy-direct-AAAAAA.js';
     serve({
