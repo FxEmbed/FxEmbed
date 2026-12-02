@@ -111,7 +111,16 @@ export const APIPhotoSchema = z.object({
   height: z.number(),
   transcode_url: z.string().optional().nullable(),
   altText: z.string().optional(),
-  link: APIMediaLinkSchema.optional()
+  link: APIMediaLinkSchema.optional(),
+  tagged_users: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        screen_name: z.string()
+      })
+    )
+    .optional()
 });
 
 /** Same shape as `APIUser.about_account` (X “About this account” metadata). */
@@ -1439,6 +1448,14 @@ export const ApiQueryErrorSchema = z
     message: z.string()
   })
   .openapi('ApiQueryError');
+
+/** Returned when an endpoint is turned off on this deployment (e.g. its upstream is broken). */
+export const ApiFeatureUnavailableSchema = z
+  .object({
+    code: z.literal(503),
+    message: z.string()
+  })
+  .openapi('ApiFeatureUnavailable');
 
 export type APIFacet = z.infer<typeof APIFacetSchema>;
 export type APITranslate = z.infer<typeof APITranslateSchema>;

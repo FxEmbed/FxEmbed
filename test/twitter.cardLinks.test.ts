@@ -175,14 +175,21 @@ test('merges native and card media without duplicating their shared attachment',
 });
 
 test.each([false, true])(
-  'preserves native image descriptions when card media overlaps (legacy: %s)',
+  'preserves native photo metadata when card media overlaps (legacy: %s)',
   async legacy => {
     const tweet = tweetWithCard(carousel);
     tweet.legacy.extended_entities = {
       media: [
         {
           ...carousel.media_entities['3_1931954784086446080'],
-          ext_alt_text: 'Campaign illustration with characters wearing festival coats'
+          ext_alt_text: 'Campaign illustration with characters wearing festival coats',
+          features: {
+            all: {
+              tags: [
+                { user_id: '123', name: 'Tagged user', screen_name: 'tagged_user', type: 'user' }
+              ]
+            }
+          }
         } as TweetMedia
       ]
     };
@@ -200,6 +207,15 @@ test.each([false, true])(
     );
     expect(status.media.photos?.map(item => item.link?.url)).toEqual(cases[1].urls);
     expect(status.media.all).toEqual(status.media.photos);
+    expect(APIMediaContainerSchema.parse(status.media)).toMatchObject({
+      photos: [
+        {
+          link: { url: cases[1].urls[0] },
+          tagged_users: [{ id: '123', name: 'Tagged user', screen_name: 'tagged_user' }]
+        },
+        { link: { url: cases[1].urls[1] } }
+      ]
+    });
   }
 );
 
