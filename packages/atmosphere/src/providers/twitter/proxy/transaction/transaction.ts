@@ -260,8 +260,15 @@ export class ClientTransaction {
     return Array.from(bytes);
   }
 
+  /**
+   * The four animation frames are `<svg id="loading-x-anim-N">`. Since late November 2026
+   * x.com also ships `<style id="loading-x-anim-css">` and a `<div id="loading-x-anim-svgs">`
+   * wrapper ahead of them, so a bare prefix match would pick those instead.
+   */
   private getFrames(): AnyNode[] {
-    return this.homePage('[id^="loading-x-anim"]').toArray();
+    return this.homePage('[id^="loading-x-anim-"]')
+      .toArray()
+      .filter(el => /^loading-x-anim-\d+$/.test(this.homePage(el).attr('id') ?? ''));
   }
 
   private get2dArray(): number[][] {
