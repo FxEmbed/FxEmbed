@@ -21,6 +21,11 @@ import {
   setTwitterProxyRuntime
 } from '@fxembed/atmosphere/providers/twitter-runtime';
 import * as proxyCreds from './providers/twitter/proxy/credentials';
+import { createDefaultCacheStore, setAtmosphereCacheStore } from '@fxembed/atmosphere/cache';
+
+/* Upstream data cache shared by every provider and realm (see packages/atmosphere/src/cache).
+   Cloudflare Workers use the Cache API (per data center); runtimes without one get an in-memory LRU. */
+setAtmosphereCacheStore(Constants.API_CACHE_ENABLED ? createDefaultCacheStore() : null);
 
 setBlueskyProviderEnv({
   apiRoot: Constants.BLUESKY_API_ROOT,

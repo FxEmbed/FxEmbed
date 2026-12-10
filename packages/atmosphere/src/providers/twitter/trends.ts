@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ExplorePageQuery } from './graphql/queries.js';
+import { TwitterCacheTTL } from './cache-policy.js';
 import { graphqlRequest } from './graphql/request.js';
 import type { APITrend, APITrendsResponse } from '../../types/api-schemas.js';
 import type { TwitterBuildHost } from './build-host.js';
@@ -139,6 +140,8 @@ export const trendsAPI = async (
     exploreResponse = (await graphqlRequest(host, {
       query: ExplorePageQuery,
       variables: { cursor: '' },
+      /* The explore page is the same for every caller; `kind` and `count` only filter it */
+      cache: { namespace: 'explore', ttl: TwitterCacheTTL.trends },
       validator: (r: unknown) => {
         return Boolean(getExploreInitialTimelineInstructions(r as TwitterExplorePageResponse));
       }

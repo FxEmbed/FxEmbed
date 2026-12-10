@@ -20,6 +20,8 @@ import {
 import { graphqlRequest } from './graphql/request.js';
 import { graphQLOrchestrator } from './graphql/orchestrator.js';
 import { isTwitterNumericStatusId } from '../../helpers/snowflake.js';
+import { cached, cacheKey } from '../../cache/index.js';
+import { TwitterCacheTTL } from './cache-policy.js';
 
 type TwitterTimelinePiece = GraphQLTwitterStatus | APIStatusTombstone;
 
@@ -194,6 +196,23 @@ const getResultFromResponse = (
   return null;
 };
 
+/**
+ * Only cache responses that actually contain the post (or a conversation timeline). A missing,
+ * unavailable or NSFW-gated post is looked up again next time, so a post that X briefly reports as
+ * missing right after it's published doesn't stay broken for the whole TTL.
+ */
+const isCacheableStatusResponse = (response: unknown): boolean => {
+  if (!response || typeof response !== 'object') return false;
+  const instructions = (response as TweetDetailResponse)?.data
+    ?.threaded_conversation_with_injections_v2?.instructions;
+  if (Array.isArray(instructions)) return instructions.length > 0;
+  return isGraphQLTwitterStatus(getResultFromResponse(response as TweetResultByRestIdResponse));
+};
+
+/** Language as sent upstream (normalized), so `en`, `EN` and `en-US` share one cache entry. */
+const languageCachePart = (language: string | undefined): string =>
+  buildLanguageHeaders(language)?.['x-twitter-client-language'] ?? '';
+
 const isTweetUnavailable = (response: unknown): response is TweetStub => {
   return (
     typeof response === 'object' &&
@@ -255,7 +274,12 @@ export const fetchTweetDetail = async (
         }
       ],
       required: true,
-      headers: langHeaders
+      headers: langHeaders,
+      cache: {
+        namespace: 'conversation',
+        ttl: TwitterCacheTTL.conversation,
+        shouldCache: isCacheableStatusResponse
+      }
     }
   ]);
 
@@ -332,6 +356,11 @@ export const fetchByRestIds = async (
     },
     useElongator: useElongator,
     headers: buildLanguageHeaders(language),
+    cache: {
+      namespace: 'statusesByRestIds',
+      ttl: TwitterCacheTTL.status,
+      shouldCache: isCacheableStatusResponse
+    },
     validator: (_conversation: unknown) => {
       const conversation = _conversation as TweetResultsByRestIdsResponse;
       // If we get a not found error it's still a valid response
@@ -814,7 +843,31 @@ const filterBucketStatuses = (tweets: GraphQLTwitterStatus[], original: GraphQLT
  * @param processThread - Whether this is for thread processing (affects TweetDetail priority)
  * @returns The status response or null
  */
-const fetchSingleStatus = async (
+const fetchSingleStatus = (
+  id: string,
+  host: TwitterBuildHost,
+  processThread = false,
+  language?: string
+): ReturnType<typeof fetchSingleStatusUncached> =>
+  cached(
+    host,
+    {
+      /* Thread lookups prefer TweetDetail, single lookups prefer TweetResultByRestId; the two
+         return different shapes, so they get separate entries. */
+      key: cacheKey(
+        'twitter',
+        'status',
+        id,
+        processThread ? 'thread' : 'single',
+        languageCachePart(language)
+      ),
+      ttl: TwitterCacheTTL.status,
+      shouldCache: isCacheableStatusResponse
+    },
+    () => fetchSingleStatusUncached(id, host, processThread, language)
+  );
+
+const fetchSingleStatusUncached = async (
   id: string,
   host: TwitterBuildHost,
   processThread = false,

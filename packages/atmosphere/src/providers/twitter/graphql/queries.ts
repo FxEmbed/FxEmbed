@@ -9,7 +9,6 @@ const rwebTweetFeatureKeys = [
   'verified_phone_label_enabled',
   'creator_subscriptions_tweet_preview_api_enabled',
   'responsive_web_graphql_timeline_navigation_enabled',
-  'responsive_web_graphql_skip_user_profile_image_extensions_enabled',
   'premium_content_api_read_enabled',
   'communities_web_enable_tweet_community_results_fetch',
   'c9s_tweet_anatomy_moderator_badge_enabled',
@@ -38,7 +37,13 @@ const rwebTweetFeatureKeys = [
   'responsive_web_grok_imagine_annotation_enabled',
   'responsive_web_grok_community_note_auto_translation_is_enabled',
   'responsive_web_enhance_cards_enabled',
-  'tweet_awards_web_tipping_enabled'
+  'rweb_cashtags_enabled',
+  'rweb_cashtags_composer_attachment_enabled',
+  'rweb_sports_post_context_enabled',
+  'x_elections_post_context_enabled',
+  'rweb_conversational_replies_downvote_enabled',
+  'responsive_web_nested_quote_preview_enabled',
+  'responsive_web_made_on_x_label_enabled'
 ] as const satisfies readonly TwitterGqlFeatureKey[];
 
 const rwebUserFeatureKeys = [
@@ -53,7 +58,6 @@ const rwebUserFeatureKeys = [
   'responsive_web_twitter_article_notes_tab_enabled',
   'subscriptions_feature_can_gift_premium',
   'creator_subscriptions_tweet_preview_api_enabled',
-  'responsive_web_graphql_skip_user_profile_image_extensions_enabled',
   'responsive_web_graphql_timeline_navigation_enabled'
 ] as const satisfies readonly TwitterGqlFeatureKey[];
 
@@ -142,7 +146,7 @@ const androidUserFeatureKeys = [
 
 export const TweetResultByRestIdQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'f2sagi1jweVHFkTUIHzmMQ',
+  queryId: 'U8lc5aomF5krJzZ9vJ9wxg',
   queryName: 'TweetResultByRestId',
   requiresAccount: false,
   variables: {
@@ -161,7 +165,7 @@ export const TweetResultByRestIdQuery: GraphQLQuery = {
 
 export const TweetResultsByRestIdsQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'B3F9uRHu_kwtjyEnZNyVAg',
+  queryId: 'yW_CmYWEKwaOpAEHpNSReg',
   queryName: 'TweetResultsByRestIds',
   requiresAccount: true,
   variables: {
@@ -177,7 +181,7 @@ export const TweetResultsByRestIdsQuery: GraphQLQuery = {
 
 export const TweetDetailQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'R9IzzyzQBV87-DOWpcvDmw',
+  queryId: 'JSFuBgYJEe9FMyB4P9XwwA',
   queryName: 'TweetDetail',
   requiresAccount: true,
   variables: {
@@ -267,7 +271,7 @@ export const TweetResultByIdQuery: GraphQLQuery = {
 
 export const UserByScreenNameQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'IGgvgiOx4QZndDHuD3x9TQ',
+  queryId: 'AMIBMjtxEEATh4z8V9GtRg',
   queryName: 'UserByScreenName',
   requiresAccount: true,
   variables: {
@@ -335,7 +339,7 @@ export const AboutAccountQuery: GraphQLQuery = {
 
 export const UserByRestIdQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'VQfQ9wwYdk6j_u2O4vt64Q',
+  queryId: 'mxaYWwt52eAb6OAzYHMVzg',
   queryName: 'UserByRestId',
   requiresAccount: true,
   variables: {
@@ -380,7 +384,7 @@ export const UserProfileAboutQuery: GraphQLQuery = {
 
 export const SearchTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'GcXk9vN_d1jUfHNqLacXQA',
+  queryId: 'WcMk5GS1l9BTv_pVWxqS8A',
   queryName: 'SearchTimeline',
   requiresAccount: true,
   variables: {
@@ -395,7 +399,7 @@ export const SearchTimelineQuery: GraphQLQuery = {
 
 export const ExplorePageQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'gvPZTpBkahm30iCwpnszng',
+  queryId: 'Qq7NWMz91TFde7gLKI7ocA',
   queryName: 'ExplorePage',
   requiresAccount: true,
   variables: {
@@ -406,7 +410,7 @@ export const ExplorePageQuery: GraphQLQuery = {
 
 export const GenericTimelineByIdQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'vQ9kgVqJANpRIFMV5jq2aw',
+  queryId: '024KOjUWTgmG_4ryu-UrAQ',
   queryName: 'GenericTimelineById',
   requiresAccount: true,
   variables: {
@@ -419,7 +423,7 @@ export const GenericTimelineByIdQuery: GraphQLQuery = {
 
 export const UserTweetsQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'O0epvwaQPUx-bT9YlqlL6w',
+  queryId: 'E7eWBVGTMe_rk9nrEymkCQ',
   queryName: 'UserTweets',
   requiresAccount: true,
   variables: {
@@ -435,7 +439,7 @@ export const UserTweetsQuery: GraphQLQuery = {
 
 export const UserMediaQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'SjiAp7wyuCUBkKAJJObU8w',
+  queryId: 'Fv6CnXHD5TccFBPmj3VjLw',
   queryName: 'UserMedia',
   requiresAccount: true,
   variables: {
@@ -504,7 +508,7 @@ export const ProfileArticlesTimelineQuery: GraphQLQuery = {
 
 export const UserArticlesTweetsQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'mgo2LHt5kJBnE73Lb0NgUA',
+  queryId: '0eAQp_lfbReL4IlI3tOUMQ',
   queryName: 'UserArticlesTweets',
   requiresAccount: true,
   variables: {
@@ -548,7 +552,7 @@ export const ProfileWithRepliesTimelineQuery: GraphQLQuery = {
 
 export const UserTweetsAndRepliesQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'EJTxTKSH-byy7X46AhtKeA',
+  queryId: 'aQXjvQsOTuExO1EsFvyIaQ',
   queryName: 'UserTweetsAndReplies',
   requiresAccount: true,
   variables: {
@@ -562,7 +566,7 @@ export const UserTweetsAndRepliesQuery: GraphQLQuery = {
 
 export const FollowersQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: '-FpGYzBsUxUOecYYfso0yA',
+  queryId: 'gBGQix4qa0rHBnd_q-XP_g',
   queryName: 'Followers',
   requiresAccount: true,
   variables: {
@@ -577,7 +581,7 @@ export const FollowersQuery: GraphQLQuery = {
 
 export const FollowingQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'UCFedrkjMz7PeEAWCWhqFw',
+  queryId: 'To8B9SokqBxBqbWbu-57wA',
   queryName: 'Following',
   requiresAccount: true,
   variables: {
@@ -646,6 +650,12 @@ export const FollowingByUserIDTimelineQuery: GraphQLQuery = {
   featureKeys: iOSTimelineFeatureKeys
 };
 
+const rwebLegacyRetweetersFeatureKeys = [
+  ...rwebTweetFeatureKeys,
+  'responsive_web_graphql_skip_user_profile_image_extensions_enabled',
+  'tweet_awards_web_tipping_enabled'
+] as const satisfies readonly TwitterGqlFeatureKey[];
+
 export const RetweetersQuery: GraphQLQuery = {
   httpMethod: 'GET',
   queryId: 'IP-HpAizGX4VJzXENjnfMg',
@@ -658,7 +668,7 @@ export const RetweetersQuery: GraphQLQuery = {
     includePromotedContent: false,
     cursor: null
   },
-  featureKeys: rwebTweetFeatureKeys
+  featureKeys: rwebLegacyRetweetersFeatureKeys
 };
 
 export const RetweetersTimelineQuery: GraphQLQuery = {
@@ -687,5 +697,5 @@ export const RetweetersTimelineQuery: GraphQLQuery = {
     count: 20,
     cursor: null
   },
-  featureKeys: rwebTweetFeatureKeys
+  featureKeys: rwebLegacyRetweetersFeatureKeys
 };

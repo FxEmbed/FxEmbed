@@ -29,6 +29,9 @@ export const WORKER_TEST_PROCESS_ENV = {
   TWITTER_ROOT: 'https://x.com',
   INSTAGRAM_ROOT: 'https://www.instagram.com',
   INSTAGRAM_API_ROOT: 'https://i.instagram.com',
+  /* Off so cached upstream data can't leak between tests that mock the same post or user.
+     test/apiCache.test.ts turns it on explicitly. */
+  API_CACHE_ENABLED: 'false',
   ENCRYPTED_CREDENTIALS: '',
   CREDENTIALS_IV: ''
 } as const satisfies Record<string, string>;

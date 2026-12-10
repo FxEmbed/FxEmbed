@@ -26,6 +26,8 @@ declare namespace NodeJS {
     INSTAGRAM_ROOT?: string;
     /** Instagram private API origin used by the account proxy. */
     INSTAGRAM_API_ROOT?: string;
+    /** Set to "false" to turn off the upstream API data cache. On by default. */
+    API_CACHE_ENABLED?: string;
     SENTRY_DSN?: string;
     RELEASE_NAME?: string;
     /** Inlined from credentials.enc.json at build (see esbuild.config.mjs). */

@@ -90,6 +90,7 @@ jobs:
           TWITTER_ROOT: ${{ vars.TWITTER_ROOT }}
           INSTAGRAM_ROOT: ${{ vars.INSTAGRAM_ROOT }}
           INSTAGRAM_API_ROOT: ${{ vars.INSTAGRAM_API_ROOT }}
+          API_CACHE_ENABLED: ${{ vars.API_CACHE_ENABLED }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}

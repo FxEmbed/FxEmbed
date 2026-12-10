@@ -49,6 +49,16 @@ These comma-separated lists define which domains route to which realm:
 | `POLYGLOT_ACCESS_TOKEN`            | Translation service access token            |
 | `TWITTER_ROOT`                     | Base Twitter/X URL for redirects            |
 
+### API Data Cache
+
+| Variable            | Description                                                                      | Default |
+| ------------------- | -------------------------------------------------------------------------------- | ------- |
+| `API_CACHE_ENABLED` | Cache upstream API data (posts, profiles, screen name → id). `false` disables it | `true`  |
+
+On Cloudflare Workers the cache uses the Cache API, which is local to each data center. Docker
+images also run on `workerd` (via `wrangler dev`), so they use the same cache. Runtimes without a
+Cache API (Node, Bun) fall back to an in-memory cache inside each process.
+
 ### Sentry (Error Reporting)
 
 | Variable            | Description                                      |
