@@ -1,5 +1,7 @@
 import { getTwitterProviderEnv } from '../twitter-runtime.js';
 import { twitterFetch } from './fetch.js';
+import { cached, cacheKey } from '../../cache/index.js';
+import { TwitterCacheTTL } from './cache-policy.js';
 import type {
   APITypeaheadEvent,
   APITypeaheadResponse,
@@ -140,11 +142,21 @@ export const typeaheadAPI = async (
   const { apiRoot } = getTwitterProviderEnv();
   const url = `${apiRoot}/1.1/search/typeahead.json?${params.toString()}`;
 
-  const raw = await twitterFetch(host, {
-    url,
-    method: 'GET',
-    validateFunction: isObjectPayload
-  });
+  const raw = await cached(
+    host,
+    {
+      key: cacheKey('twitter', 'typeahead', params.toString()),
+      ttl: TwitterCacheTTL.typeahead,
+      /* Error payloads are answered with a 404 below; don't keep them */
+      shouldCache: r => isObjectPayload(r) && !(Array.isArray(r.errors) && r.errors.length > 0)
+    },
+    () =>
+      twitterFetch(host, {
+        url,
+        method: 'GET',
+        validateFunction: isObjectPayload
+      })
+  );
 
   if (raw === null || !isObjectPayload(raw)) {
     return {

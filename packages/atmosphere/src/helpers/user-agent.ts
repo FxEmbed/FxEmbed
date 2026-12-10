@@ -6,7 +6,7 @@ const fmt = (s: string, vars: Record<string, string>) => {
   return out;
 };
 
-const fakeChromeVersion = 145;
+export const fakeChromeVersion = 159;
 const platformWindows = 'Windows NT 10.0; Win64; x64';
 const platformMac = 'Macintosh; Intel Mac OS X 10_15_7';
 const platformLinux = 'X11; Linux x86_64';
@@ -15,6 +15,11 @@ const chromeUA = `Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko
 const edgeUA = `Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36 Edg/{version}.0.0.0`;
 const chromeMobileUA = `Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Mobile Safari/537.36`;
 const edgeMobileUA = `Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Mobile Safari/537.36 Edg/{version}.0.0.0`;
+
+export const chromeDesktopUserAgent = fmt(chromeUA, {
+  platform: platformWindows,
+  version: String(fakeChromeVersion)
+});
 
 enum Platforms {
   Windows,

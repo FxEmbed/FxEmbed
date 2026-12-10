@@ -17,6 +17,85 @@ import {
 } from './graphql/queries.js';
 import { validateAboutAccountQuery, validateUserProfileAboutQuery } from './graphql/validators.js';
 import { graphQLOrchestrator, type GraphQLOrchestratorRequest } from './graphql/orchestrator.js';
+import { cacheDelete, cacheGet, cacheKey, cachePut } from '../../cache/index.js';
+import { TwitterCacheTTL, type GraphQLCachePolicy } from './cache-policy.js';
+
+/* ───────────── Cache policies shared by profile lookups ───────────── */
+
+/** X screen names are case-insensitive, so keys use the lower-cased form. */
+const normalizeScreenName = (screenName: string) =>
+  screenName.trim().replace(/^@/, '').toLowerCase();
+
+const screenNameToIdKey = (screenName: string) =>
+  cacheKey('twitter', 'userIdByScreenName', normalizeScreenName(screenName));
+
+/** Only cache real accounts. Missing, suspended and unavailable accounts are looked up again. */
+const isCacheableUserResponse = (response: unknown): boolean => {
+  const node = extractUserResultNode(response as GraphQLUserResponse | null);
+  return (asUnknownRecord(node?.result)?.['__typename'] as string | undefined) === 'User';
+};
+
+export const aboutAccountCachePolicy = (screenName: string): GraphQLCachePolicy => ({
+  namespace: 'aboutAccount',
+  ttl: TwitterCacheTTL.aboutAccount,
+  identity: { screenName: normalizeScreenName(screenName) }
+});
+
+const aboutProfileCachePolicy = (restId: string): GraphQLCachePolicy => ({
+  namespace: 'aboutProfile',
+  ttl: TwitterCacheTTL.aboutAccount,
+  identity: { restId }
+});
+
+/**
+ * Stores screen name → id from a user we fetched upstream. Skipped for cache hits, since the
+ * mapping was already stored when that entry was first fetched.
+ */
+const rememberUserId = (host: TwitterBuildHost, response: unknown) => {
+  const node = extractUserResultNode(response as GraphQLUserResponse | null);
+  const user = asUnknownRecord(node?.result);
+  if (user?.['__typename'] !== 'User') return;
+  const restId = (user['rest_id'] as string | undefined) ?? node?.restId;
+  const core = asUnknownRecord(user['core']);
+  const legacy = asUnknownRecord(user['legacy']);
+  const screenName = (core?.['screen_name'] ?? legacy?.['screen_name']) as string | undefined;
+  if (restId && screenName) {
+    cachePut(host, screenNameToIdKey(screenName), restId, TwitterCacheTTL.userIdByScreenName);
+  }
+};
+
+/**
+ * Drops a cached screen name → id mapping once a response shows it's out of date. Profile
+ * timelines call this when the posts they get back belong to an account with a different handle.
+ * That happens when a handle was renamed or taken over since the mapping was stored.
+ */
+export const invalidateStaleScreenNameMapping = (
+  host: TwitterBuildHost,
+  requestedScreenName: string,
+  userId: string,
+  authors: Iterable<{ id?: string; screen_name?: string } | null | undefined>
+): void => {
+  const requested = normalizeScreenName(requestedScreenName);
+  for (const author of authors) {
+    if (author?.id === userId && author.screen_name) {
+      if (normalizeScreenName(author.screen_name) !== requested) {
+        console.log(
+          `Screen name mapping for @${requested} is stale (now @${author.screen_name}); dropping it`
+        );
+        dropScreenNameMapping(host, requested);
+      }
+      return;
+    }
+  }
+};
+
+/**
+ * Drops the cached id for a screen name. Timelines call this when a lookup by id fails, since the
+ * id may belong to an account that has since been deleted or suspended.
+ */
+export const dropScreenNameMapping = (host: TwitterBuildHost, screenName: string): void => {
+  cacheDelete(host, screenNameToIdKey(screenName));
+};
 
 function asUnknownRecord(value: unknown): Record<string, unknown> | undefined {
   if (value !== null && typeof value === 'object') {
@@ -359,6 +438,8 @@ const fetchUser = async (
 ): Promise<{
   userResponse: GraphQLUserResponse | UserResultByScreenNameResponse | null;
   aboutAccountResponse: AboutAccountQueryResponse | null;
+  /** True when the user came from the cache, so screen name → id was not stored this time. */
+  userFromCache: boolean;
 }> => {
   const userRequest: GraphQLOrchestratorRequest = {
     key: 'user',
@@ -385,7 +466,13 @@ const fetchUser = async (
       }
     ],
     variables: { screen_name: screenName },
-    required: true
+    required: true,
+    cache: {
+      namespace: 'user',
+      ttl: TwitterCacheTTL.user,
+      identity: { screenName: normalizeScreenName(screenName) },
+      shouldCache: isCacheableUserResponse
+    }
   };
 
   const aboutAccountRequest: GraphQLOrchestratorRequest = {
@@ -393,7 +480,8 @@ const fetchUser = async (
     query: AboutAccountQuery,
     variables: { screenName },
     validator: validateAboutAccountQuery,
-    required: false
+    required: false,
+    cache: aboutAccountCachePolicy(screenName)
   };
 
   const results = await graphQLOrchestrator(
@@ -405,6 +493,9 @@ const fetchUser = async (
   const userData = results.user?.success
     ? (results.user.data as GraphQLUserResponse | UserResultByScreenNameResponse)
     : null;
+  if (userData && !results.user.fromCache) {
+    rememberUserId(host, userData);
+  }
 
   // Extract about account response
   const aboutAccountData = results.aboutAccount?.success
@@ -413,7 +504,8 @@ const fetchUser = async (
 
   return {
     userResponse: userData,
-    aboutAccountResponse: aboutAccountData
+    aboutAccountResponse: aboutAccountData,
+    userFromCache: Boolean(results.user?.fromCache)
   };
 };
 
@@ -450,7 +542,13 @@ const fetchUserById = async (
       }
     ],
     variables: { userId, rest_id: userId },
-    required: true
+    required: true,
+    cache: {
+      namespace: 'userById',
+      ttl: TwitterCacheTTL.user,
+      identity: { userId },
+      shouldCache: isCacheableUserResponse
+    }
   };
 
   const aboutProfileRequest: GraphQLOrchestratorRequest = {
@@ -458,7 +556,8 @@ const fetchUserById = async (
     query: UserProfileAboutQuery,
     variables: { rest_id: userId },
     validator: validateUserProfileAboutQuery,
-    required: false
+    required: false,
+    cache: aboutProfileCachePolicy(userId)
   };
 
   const results = await graphQLOrchestrator(
@@ -469,6 +568,9 @@ const fetchUserById = async (
   const userData = results.user?.success
     ? (results.user.data as GraphQLUserResponse | UserResultByScreenNameResponse)
     : null;
+  if (userData && !results.user.fromCache) {
+    rememberUserId(host, userData);
+  }
 
   const aboutProfileData = results.aboutProfile?.success
     ? (results.aboutProfile.data as UserProfileAboutResponse)
@@ -505,14 +607,27 @@ export async function fetchTwitterGraphQLUserByRestId(
   return user;
 }
 
-/** Resolve rest_id for timeline queries (e.g. UserTweets, ProfileTimeline) */
+/**
+ * Resolves a screen name to a rest_id for timeline queries (UserTweets, ProfileTimeline, …).
+ * The mapping is cached much longer than profiles, since ids never change (see
+ * {@link TwitterCacheTTL.userIdByScreenName}). On a miss, the profile lookup stores it.
+ */
 export const getTwitterUserRestIdByScreenName = async (
   host: TwitterBuildHost,
   screenName: string
 ): Promise<string | null> => {
-  const { userResponse } = await fetchUser(host, screenName, false);
+  const cachedId = await cacheGet<string>(screenNameToIdKey(screenName));
+  if (typeof cachedId === 'string' && cachedId) {
+    console.log(`💾 Cache hit screen name @${normalizeScreenName(screenName)} → ${cachedId}`);
+    return cachedId;
+  }
+  const { userResponse, userFromCache } = await fetchUser(host, screenName, false);
   if (!userResponse) {
     return null;
+  }
+  /* The profile entry can outlive a dropped mapping, so store the mapping again from it */
+  if (userFromCache) {
+    rememberUserId(host, userResponse);
   }
   const node = extractUserResultNode(userResponse);
   if (!node || isUserUnavailableResult(node.result)) {
@@ -604,14 +719,16 @@ export const profileAboutAPI = async (
           query: AboutAccountQuery,
           variables: { screenName: parsed.value },
           validator: validateAboutAccountQuery,
-          required: true
+          required: true,
+          cache: aboutAccountCachePolicy(parsed.value)
         }
       : {
           key: 'aboutProfile',
           query: UserProfileAboutQuery,
           variables: { rest_id: parsed.value },
           validator: validateUserProfileAboutQuery,
-          required: true
+          required: true,
+          cache: aboutProfileCachePolicy(parsed.value)
         };
 
   const results = await graphQLOrchestrator(host, [request]);

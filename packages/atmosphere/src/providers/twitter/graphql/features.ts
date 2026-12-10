@@ -61,10 +61,16 @@ export const TWITTER_GRAPHQL_FEATURES = {
   responsive_web_grok_share_attachment_enabled: true,
   responsive_web_grok_show_grok_translated_post: true,
   responsive_web_jetfuel_frame: true,
+  responsive_web_made_on_x_label_enabled: false,
+  responsive_web_nested_quote_preview_enabled: false,
   responsive_web_profile_redirect_enabled: false,
   responsive_web_twitter_article_notes_tab_enabled: true,
   responsive_web_twitter_article_tweet_consumption_enabled: true,
   rito_safety_mode_features_enabled: false,
+  rweb_cashtags_composer_attachment_enabled: false,
+  rweb_cashtags_enabled: false,
+  rweb_conversational_replies_downvote_enabled: false,
+  rweb_sports_post_context_enabled: false,
   rweb_tipjar_consumption_enabled: false,
   rweb_video_screen_enabled: false,
   ssp_ads_preroll_enabled: false,
@@ -86,6 +92,7 @@ export const TWITTER_GRAPHQL_FEATURES = {
   unified_cards_destination_url_params_enabled: true,
   verified_phone_label_enabled: false,
   view_counts_everywhere_api_enabled: true,
+  x_elections_post_context_enabled: false,
   x_jetfuel_enable_frames_on_posts: true
 } as const;
 

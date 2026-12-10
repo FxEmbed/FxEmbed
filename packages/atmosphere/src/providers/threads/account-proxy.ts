@@ -3,6 +3,7 @@ import {
   privateApiRequest,
   type PrivateApiResult
 } from '../../helpers/private-api-request.js';
+import { chromeDesktopUserAgent as WEB_USER_AGENT } from '../../helpers/user-agent.js';
 import { getInstagramProviderEnv } from '../instagram-runtime.js';
 import {
   hasInstagramAccountProxy,
@@ -18,9 +19,6 @@ import {
   THREADS_API_V1,
   THREADS_ORIGIN
 } from './constants.js';
-
-const WEB_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 /**
  * Per-request Threads context. Threads accounts *are* Instagram accounts, so the proxy pool is the

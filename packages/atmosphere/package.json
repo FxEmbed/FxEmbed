@@ -34,6 +34,10 @@
       "types": "./dist/helpers/*.d.ts",
       "import": "./dist/helpers/*.js"
     },
+    "./cache": {
+      "types": "./dist/cache/index.d.ts",
+      "import": "./dist/cache/index.js"
+    },
     "./providers/bluesky-runtime": {
       "types": "./dist/providers/bluesky-runtime.d.ts",
       "import": "./dist/providers/bluesky-runtime.js"
@@ -110,7 +114,7 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   },

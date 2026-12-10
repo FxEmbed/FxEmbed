@@ -14,8 +14,8 @@
     "sanitize-openapi": "node scripts/extract-openapi.mjs --sanitize"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.1",
-    "astro": "^7.4.13",
+    "@astrojs/starlight": "^0.43.2",
+    "astro": "^7.4.14",
     "starlight-openapi": "^0.27.1"
   }
 }

@@ -1,5 +1,6 @@
 import { convertToApiUser } from './profile.js';
 import { RetweetersQuery, RetweetersTimelineQuery } from './graphql/queries.js';
+import { TwitterCacheTTL } from './cache-policy.js';
 import { graphQLOrchestrator } from './graphql/orchestrator.js';
 import {
   getRetweetersTimelineInstructions,
@@ -18,6 +19,7 @@ export const statusRepostsAPI = async (
   const orchestration = await graphQLOrchestrator(host, [
     {
       key: 'reposts',
+      cache: { namespace: 'reposts', ttl: TwitterCacheTTL.reposts },
       required: true,
       methods: [
         {
