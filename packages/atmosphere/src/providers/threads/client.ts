@@ -1,3 +1,4 @@
+import { chromeDesktopUserAgent as DEFAULT_UA } from '../../helpers/user-agent.js';
 import { withTimeout } from '../../helpers/with-timeout.js';
 import { readSetCookieNames } from '../instagram/client.js';
 import {
@@ -11,9 +12,6 @@ import {
   THREADS_WEB_APP_ID
 } from './constants.js';
 import { extractLsdFromHtml } from './extractors.js';
-
-const DEFAULT_UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 function cookieHeaderToMap(cookie: string): Map<string, string> {
   const m = new Map<string, string>();

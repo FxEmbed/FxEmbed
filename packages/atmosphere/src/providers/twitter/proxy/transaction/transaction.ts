@@ -1,5 +1,6 @@
 import type { AnyNode } from 'domhandler';
 import { load, CheerioAPI } from 'cheerio';
+import { chromeDesktopUserAgent } from '../../../../helpers/user-agent.js';
 import { Cubic } from './cubic.js';
 import { isOdd, interpolate, convertRotationToMatrix, floatToHex } from './utils.js';
 
@@ -50,8 +51,7 @@ export async function handleXMigration(fetchNewHomePage = false): Promise<Cheeri
     homeUrl,
     {
       headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36'
+        'User-Agent': chromeDesktopUserAgent
       }
     },
     fetchNewHomePage
