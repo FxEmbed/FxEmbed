@@ -61,49 +61,39 @@ const rwebUserFeatureKeys = [
   'responsive_web_graphql_timeline_navigation_enabled'
 ] as const satisfies readonly TwitterGqlFeatureKey[];
 
-const iOSUserResultFeatureKeys = [
-  'rito_safety_mode_features_enabled',
-  'hidden_profile_subscriptions_enabled',
-  'profile_foundations_has_spaces_graphql_enabled',
-  'profile_label_improvements_pcf_settings_enabled',
-  'articles_timeline_profile_tab_enabled',
-  'subscriptions_feature_can_gift_premium',
-  'immersive_video_status_linkable_timestamps',
-  'profile_label_improvements_pcf_edit_profile_enabled',
-  'ios_notifications_replies_mentions_device_follow_enabled'
-] as const satisfies readonly TwitterGqlFeatureKey[];
-
-const iOSTimelineFeatureKeys = [
-  'ios_button_layout_fix_use_grok_annotations',
-  'profile_foundations_has_spaces_graphql_enabled',
-  'birdwatch_consumption_enabled',
-  'ios_home_timeline_external_status_injections_fetch_tweet_facepile_enabled',
-  'conversational_replies_ios_downvote_api_enabled',
-  'graphql_unified_card_enabled',
-  'ios_notifications_replies_mentions_device_follow_enabled',
-  'grok_ios_tweet_detail_followups_enabled',
-  'ios_tweet_detail_always_load_is_translatable',
-  'tweet_context_is_enabled',
-  'unified_cards_destination_url_params_enabled',
-  'grok_translations_community_note_translation_is_enabled',
-  'rito_safety_mode_features_enabled',
-  'profile_label_improvements_pcf_edit_profile_enabled',
-  'profile_label_improvements_pcf_settings_enabled',
-  'view_counts_everywhere_api_enabled',
-  'x_jetfuel_enable_frames_on_posts',
-  'unified_cards_ad_metadata_container_dynamic_card_content_query_enabled',
-  'grok_translations_community_note_auto_translation_is_enabled',
-  'continue_watching_consume_graphql',
-  'tweetypie_unmention_optimization_enabled',
-  'grok_translations_post_auto_translation_is_enabled',
-  'grok_ios_author_view_analyze_button_fetch_trends_enabled',
-  'tweet_with_visibility_results_prefer_gql_media_interstitial_enabled',
-  'ssp_ads_preroll_enabled',
-  'grok_edit_with_grok_button_under_post_include_grok_image_annotation_in_graphql',
-  'immersive_video_status_linkable_timestamps',
-  'articles_preview_enabled',
+/**
+ * The iOS app sends one fixed `features` set with every GraphQL request: the properties of
+ * `GraphQLRequests.GraphQLFeatureSwitches` (XServiceLibraries), read via the ObjC runtime.
+ * There are no per-operation feature lists on iOS. Last synced from X for iOS 12.51 (29).
+ */
+const iOSFeatureKeys = [
   'articles_api_enabled',
-  'c9s_tweet_anatomy_moderator_badge_enabled'
+  'articles_preview_enabled',
+  'birdwatch_consumption_enabled',
+  'c9s_tweet_anatomy_moderator_badge_enabled',
+  'continue_watching_consume_graphql',
+  'grok_edit_with_grok_button_under_post_include_grok_image_annotation_in_graphql',
+  'grok_ios_author_view_analyze_button_fetch_trends_enabled',
+  'grok_ios_tweet_detail_followups_enabled',
+  'grok_translations_community_note_auto_translation_is_enabled',
+  'grok_translations_community_note_translation_is_enabled',
+  'grok_translations_post_auto_translation_is_enabled',
+  'ios_button_layout_fix_use_grok_annotations',
+  'ios_home_timeline_external_status_injections_fetch_tweet_facepile_enabled',
+  'ios_profile_dark_images_fetch_enabled',
+  'ios_profile_redirect_enabled',
+  'ios_tweet_detail_always_load_is_translatable',
+  'ios_ui_nested_quote_tweet_preview_enabled',
+  'media_upload_video_editor_edited_on_x_label_enabled',
+  'photo_permalink_share_enabled',
+  'ssp_ads_preroll_enabled',
+  'subscriptions_advanced_commerce_api_for_super_follow_enabled',
+  'subscriptions_claims_fetch_enabled',
+  'subscriptions_feature_can_gift_premium',
+  'super_follow_subscriptions_home_timeline_tab_enabled',
+  'super_follow_user_subscription_enabled',
+  'unified_cards_destination_url_params_enabled',
+  'x_jetfuel_enable_frames_on_posts'
 ] as const satisfies readonly TwitterGqlFeatureKey[];
 
 const androidTweetFeatureKeys = [
@@ -204,15 +194,14 @@ export const TweetDetailQuery: GraphQLQuery = {
   }
 };
 
-/** Captured from Twitter iPhone ConversationTimeline; higher rate limit than TweetDetail */
+/** iOS ConversationTimeline; higher rate limit than TweetDetail */
 export const ConversationTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'b-bCN9RelT8k0fCr_s2BFg',
+  queryId: 'qgk01JtTjYE-IiPJZHAM4A',
   queryName: 'ConversationTimeline',
   requiresAccount: true,
   variables: {
     include_grok_translated_bio: false,
-    display_location: 'Default',
     ranking_mode: 'Relevance',
     cta_display_location: 'TweetDetails',
     include_unmention_info_override: false,
@@ -222,8 +211,10 @@ export const ConversationTimelineQuery: GraphQLQuery = {
     include_reply_device_follow: false,
     include_is_member: false,
     // controller_data: 'DAACDAABDAABCgABAAAAAAAAAAAKAAkW0pcLr1YgAQoACgAAAZ0uryT6AAAAAA==',
-    include_pill_groups_in_modules: false,
     include_dm_muting: false,
+    include_community_analysis: false,
+    include_live_event_post_context: false,
+    include_sports_post_context: false,
     include_community_tweet_relationship: true,
     referrer: 'me',
     include_grok_analysis_button: true,
@@ -233,7 +224,7 @@ export const ConversationTimelineQuery: GraphQLQuery = {
     include_cta: true,
     skip_author_community_relationship: false
   },
-  featureKeys: iOSTimelineFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 export const TweetResultsByIdsQuery: GraphQLQuery = {
@@ -306,7 +297,7 @@ export const UserResultByScreenNameQueryQuery: GraphQLQuery = {
 
 export const UserResultByScreenNameQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: '1mhXYcVoS_46OrXj1yy1jg',
+  queryId: '-YXxcrDLv-RXBo016h_5UA',
   queryName: 'UserResultByScreenName',
   requiresAccount: true,
   variables: {
@@ -318,13 +309,12 @@ export const UserResultByScreenNameQuery: GraphQLQuery = {
     include_is_profile_translatable: true,
     include_business_account: true,
     include_creator_subscriptions_count: true,
-    include_reply_device_follow: true,
-    include_tipjar: true,
     include_dm_muting: false,
+    include_sports_post_context: false,
     include_hidden_profile_likes: true
     // screen_name: 'x'
   },
-  featureKeys: iOSUserResultFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 export const AboutAccountQuery: GraphQLQuery = {
@@ -354,7 +344,7 @@ export const UserByRestIdQuery: GraphQLQuery = {
 
 export const UserResultByRestIdQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'Xe7WXUEMI2F7kK-kZSZoWA',
+  queryId: 'iZK8lwXzdeEMwaClQU3D5Q',
   queryName: 'UserResultByRestId',
   requiresAccount: true,
   variables: {
@@ -366,12 +356,11 @@ export const UserResultByRestIdQuery: GraphQLQuery = {
     include_is_profile_translatable: false,
     include_business_account: false,
     include_creator_subscriptions_count: false,
-    include_reply_device_follow: true,
-    include_tipjar: true,
     include_dm_muting: false,
+    include_sports_post_context: false,
     include_hidden_profile_likes: false
   },
-  featureKeys: iOSUserResultFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 export const UserProfileAboutQuery: GraphQLQuery = {
@@ -454,56 +443,60 @@ export const UserMediaQuery: GraphQLQuery = {
 
 export const ProfileTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: '3mLSzzCq-uKpJ3nqMdJBhQ',
+  queryId: 'ES0Shq0LylCLddECXrsFFg',
   queryName: 'ProfileTimeline',
   requiresAccount: true,
   variables: {
     include_is_translatable: false,
     include_community_tweet_relationship: false,
     include_grok_analysis_button: true,
-    include_cta: false,
     include_grok_translated_bio: false,
     include_tweet_quick_promote_eligibility: false,
     include_professional: false,
     include_conversation_context: false,
     skip_author_community_relationship: false,
-    include_pill_groups_in_modules: false,
     include_is_member: false,
     autoplay_enabled: true,
     include_reply_device_follow: false,
     include_unmention_info_override: false,
     include_dm_muting: false,
+    include_can_pay: false,
+    include_community_analysis: false,
+    include_live_event_post_context: false,
+    include_sports_post_context: false,
     is_member_target_user_id: '0',
     // rest_id, count, cursor merged per request (cursor in variables when paginating)
     cursor: null
   },
-  featureKeys: iOSTimelineFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 export const ProfileArticlesTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'drYvmzuyAPDHcUp4PsKWUA',
+  queryId: 'AOq6NlgyPl8RrNRtl-hEDg',
   queryName: 'ProfileArticlesTimeline',
   requiresAccount: true,
   variables: {
     include_community_tweet_relationship: false,
     include_is_translatable: false,
     include_grok_analysis_button: false,
-    include_cta: false,
     include_grok_translated_bio: false,
     include_tweet_quick_promote_eligibility: false,
     include_professional: false,
     include_is_member: false,
     skip_author_community_relationship: false,
     include_conversation_context: false,
-    include_pill_groups_in_modules: false,
     include_reply_device_follow: false,
     include_unmention_info_override: false,
     include_dm_muting: false,
+    include_can_pay: false,
+    include_community_analysis: false,
+    include_live_event_post_context: false,
+    include_sports_post_context: false,
     is_member_target_user_id: '0',
     cursor: null
   },
-  featureKeys: iOSTimelineFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 export const UserArticlesTweetsQuery: GraphQLQuery = {
@@ -525,29 +518,31 @@ export const UserArticlesTweetsQuery: GraphQLQuery = {
 
 export const ProfileWithRepliesTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'vG_Yd3BEZTwSVlhdImQJSQ',
+  queryId: '0vBQBiETQg54ASkjBgLvgA',
   queryName: 'ProfileWithRepliesTimeline',
   requiresAccount: true,
   variables: {
     include_is_translatable: false,
     include_community_tweet_relationship: false,
     include_grok_analysis_button: true,
-    include_cta: false,
     include_grok_translated_bio: false,
     include_tweet_quick_promote_eligibility: false,
     include_professional: false,
     include_conversation_context: false,
     skip_author_community_relationship: false,
-    include_pill_groups_in_modules: false,
     include_is_member: false,
     autoplay_enabled: true,
     include_reply_device_follow: false,
     include_unmention_info_override: false,
     include_dm_muting: false,
+    include_can_pay: false,
+    include_community_analysis: false,
+    include_live_event_post_context: false,
+    include_sports_post_context: false,
     is_member_target_user_id: '0',
     cursor: null
   },
-  featureKeys: iOSTimelineFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 export const UserTweetsAndRepliesQuery: GraphQLQuery = {
@@ -596,58 +591,62 @@ export const FollowingQuery: GraphQLQuery = {
 
 export const FollowersByUserIDTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'slCf5d-j2AwbrPoG2f3jxw',
+  queryId: '8DigEEQkSnhkF5rjRssOQQ',
   queryName: 'FollowersByUserIDTimeline',
   requiresAccount: true,
   variables: {
     include_community_tweet_relationship: false,
     include_grok_analysis_button: false,
     include_is_translatable: false,
-    include_cta: false,
     include_grok_translated_bio: false,
     include_tweet_quick_promote_eligibility: false,
     include_professional: false,
     include_conversation_context: false,
-    include_pill_groups_in_modules: false,
     include_is_member: false,
     skip_author_community_relationship: false,
     include_reply_device_follow: false,
     include_unmention_info_override: false,
     include_dm_muting: false,
+    include_can_pay: false,
+    include_community_analysis: false,
+    include_live_event_post_context: false,
+    include_sports_post_context: false,
     is_member_target_user_id: '0',
     rest_id: '',
     count: 20,
     cursor: null
   },
-  featureKeys: iOSTimelineFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 export const FollowingByUserIDTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: 'jzeKl5ueE7833XVJsrjvvw',
+  queryId: 'MSYDp_q5JLKLaqii-y-EwQ',
   queryName: 'FollowingByUserIDTimeline',
   requiresAccount: true,
   variables: {
     include_community_tweet_relationship: false,
     include_grok_analysis_button: false,
     include_is_translatable: false,
-    include_cta: false,
     include_grok_translated_bio: false,
     include_tweet_quick_promote_eligibility: false,
     include_professional: false,
     include_conversation_context: false,
-    include_pill_groups_in_modules: false,
     include_is_member: false,
     skip_author_community_relationship: false,
     include_reply_device_follow: false,
     include_unmention_info_override: false,
     include_dm_muting: false,
+    include_can_pay: false,
+    include_community_analysis: false,
+    include_live_event_post_context: false,
+    include_sports_post_context: false,
     is_member_target_user_id: '0',
     rest_id: '',
     count: 20,
     cursor: null
   },
-  featureKeys: iOSTimelineFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
 
 const rwebLegacyRetweetersFeatureKeys = [
@@ -673,13 +672,12 @@ export const RetweetersQuery: GraphQLQuery = {
 
 export const RetweetersTimelineQuery: GraphQLQuery = {
   httpMethod: 'GET',
-  queryId: '6ZUFFT1j8q0u_E3YxuIGsQ',
+  queryId: 'LUW3wS5ig5D70bcv1ZFIJg',
   queryName: 'RetweetersTimeline',
   requiresAccount: true,
   variables: {
     include_community_tweet_relationship: false,
     include_grok_analysis_button: false,
-    include_cta: false,
     include_grok_translated_bio: false,
     tweet_id: '',
     include_tweet_quick_promote_eligibility: false,
@@ -687,15 +685,18 @@ export const RetweetersTimelineQuery: GraphQLQuery = {
     include_conversation_context: false,
     skip_author_community_relationship: false,
     enable_ranking: true,
-    include_pill_groups_in_modules: false,
     include_is_member: false,
     include_reply_device_follow: false,
     include_unmention_info_override: false,
     include_dm_muting: false,
+    include_can_pay: false,
+    include_community_analysis: false,
+    include_live_event_post_context: false,
+    include_sports_post_context: false,
     is_member_target_user_id: '0',
     include_is_translatable: false,
     count: 20,
     cursor: null
   },
-  featureKeys: rwebLegacyRetweetersFeatureKeys
+  featureKeys: iOSFeatureKeys
 };
