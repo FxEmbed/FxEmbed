@@ -114,6 +114,52 @@ const STATIC_ASSET_IMPORT_REGEX = /(?:from|import)["']\.\/assets\/([A-Za-z0-9_-]
 const GENERATOR_IMPORT_REGEX =
   /import\(`\.\/([A-Za-z0-9_-]+\.js)`\)\.then\(\w+=>\w+\.default\(\)\)/;
 
+/** How long an initialized generator is reused; matches the cachedFetch max-age. */
+const GENERATOR_TTL_MS = 5 * 60_000;
+/** After a failed init, best-effort callers skip generation for this long. */
+const GENERATOR_FAILURE_BACKOFF_MS = 60_000;
+
+let cachedGenerator: { tx: ClientTransaction; expires: number } | undefined;
+let lastGeneratorFailure = 0;
+
+/**
+ * Returns a ClientTransaction, reused across requests in this isolate so a
+ * transaction id on every proxied request does not re-parse x.com/home each time.
+ * Only resolved instances are shared (never an in-flight promise, which Workers
+ * may cancel when the request that started it ends).
+ *
+ * @param options.refresh - Bypass the memo and the HTTP cache and fetch a fresh home page
+ * @param options.ignoreBackoff - Try even if a recent init failed (for callers that need the id)
+ */
+export async function getClientTransaction(
+  options: { refresh?: boolean; ignoreBackoff?: boolean } = {}
+): Promise<ClientTransaction> {
+  const { refresh = false, ignoreBackoff = false } = options;
+  const now = Date.now();
+  if (!refresh && cachedGenerator && cachedGenerator.expires > now) {
+    return cachedGenerator.tx;
+  }
+  if (!refresh && !ignoreBackoff && now - lastGeneratorFailure < GENERATOR_FAILURE_BACKOFF_MS) {
+    throw new Error('Skipping transaction id generation after a recent failure');
+  }
+  try {
+    const tx = await ClientTransaction.create(refresh);
+    cachedGenerator = { tx, expires: Date.now() + GENERATOR_TTL_MS };
+    lastGeneratorFailure = 0;
+    return tx;
+  } catch (e) {
+    cachedGenerator = undefined;
+    lastGeneratorFailure = Date.now();
+    throw e;
+  }
+}
+
+/** Test hook: forget the memoized generator and failure backoff. */
+export function resetClientTransactionCache(): void {
+  cachedGenerator = undefined;
+  lastGeneratorFailure = 0;
+}
+
 export class ClientTransaction {
   private homePage: CheerioAPI;
   private defaultRowIndex!: number;

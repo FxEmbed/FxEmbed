@@ -1,8 +1,8 @@
 import { filterObject } from './filter.js';
-import { ClientTransaction } from './transaction/transaction.js';
+import { getClientTransaction } from './transaction/transaction.js';
 import { getTwitterProxyRuntime } from '../../twitter-runtime.js';
 import { mergeCookies } from './cookies.js';
-import { needsTransactionId } from './allowlist.js';
+import { requiresTransactionId } from './allowlist.js';
 import {
   classifyAPIErrors,
   isSearchTimelineClientErrorResponse,
@@ -24,7 +24,27 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * Proxies an incoming request to api.x.com using session credentials, applying cookies, optional CSRF and x-client-transaction-id headers, and retrying with different accounts when upstream errors occur.
+ * Generates an x-client-transaction-id, or returns null if it can't. Never throws.
+ */
+async function generateTransactionId(
+  method: string,
+  path: string,
+  options: { refresh: boolean; required: boolean }
+): Promise<string | null> {
+  try {
+    const transaction = await getClientTransaction({
+      refresh: options.refresh,
+      ignoreBackoff: options.required
+    });
+    return await transaction.generateTransactionId(method, path);
+  } catch (e) {
+    console.log('Error generating transaction ID:', e);
+    return null;
+  }
+}
+
+/**
+ * Proxies an incoming request to api.x.com using session credentials, applying cookies, optional CSRF and x-client-transaction-id headers (best-effort except on paths that require it), and retrying with different accounts when upstream errors occur.
  *
  * May send a Discord alert if configured, strip leaked usernames from responses, and return a synthetic error response after repeated failures.
  *
@@ -58,15 +78,34 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
   let errors: boolean;
   let decodedBody!: string;
   let attempts = 0;
+  const transactionIdRequired = requiresTransactionId(apiUrl);
+  let transactionIdFailed = false;
 
   do {
     errors = false;
+
+    // Sent on every request. Most paths fail open and go out without it; paths that
+    // require it count a generation failure as a failed attempt and retry with a
+    // freshly fetched x.com home page.
+    headers.delete('x-client-transaction-id');
+    const transactionId = await generateTransactionId(request.method, requestPath, {
+      refresh: transactionIdRequired && (attempts > 1 || transactionIdFailed),
+      required: transactionIdRequired
+    });
+    transactionIdFailed = transactionId === null;
+    if (transactionId) {
+      headers.set('x-client-transaction-id', transactionId);
+    }
+
     const { authToken, csrfToken, username } = getTwitterProxyRuntime().getRandomTwitterAccount();
     const graphql = apiUrl.includes('graphql');
     const authValid = typeof authToken === 'string' && authToken.trim().length > 0;
     const csrfValid = !graphql || (typeof csrfToken === 'string' && csrfToken.trim().length > 0);
 
-    if (!authValid || !csrfValid) {
+    if (transactionIdFailed && transactionIdRequired) {
+      console.warn(`No transaction ID for ${requestPath}, which requires one; not sending`);
+      errors = true;
+    } else if (!authValid || !csrfValid) {
       console.warn(
         `Skipping malformed Twitter credential (${redactUsername ? '[REDACTED]' : username}): ${
           !authValid ? 'authToken missing or empty' : 'csrfToken missing or empty for graphql'
@@ -84,22 +123,6 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
 
       headers.set('Cookie', cookies);
       headers.delete('Accept-Encoding');
-
-      headers.delete('x-client-transaction-id');
-      if (needsTransactionId(apiUrl)) {
-        try {
-          const transaction = await ClientTransaction.create(attempts > 1);
-          const transactionId = await transaction.generateTransactionId(
-            request.method,
-            requestPath
-          );
-          console.log('Generated transaction ID:', transactionId);
-          headers.set('x-client-transaction-id', transactionId);
-        } catch (e) {
-          headers.delete('x-client-transaction-id');
-          console.log('Error generating transaction ID:', e);
-        }
-      }
 
       newRequestInit.headers = headers;
 
