@@ -61,7 +61,6 @@
     "@fxembed/atmosphere": "*",
     "@hono/sentry": "^1.2.2",
     "@hono/zod-openapi": "^1.6.4",
-    "cheerio": "^1.2.0",
     "hono": "^4.13.23",
     "i18next": "^27.2.11",
     "i18next-icu": "^2.7.1",

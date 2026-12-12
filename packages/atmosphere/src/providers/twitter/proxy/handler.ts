@@ -11,10 +11,34 @@ import {
   twitterResponseLooksEmpty
 } from './errors.js';
 import { sendDiscordAlert } from './discord.js';
-import type { ProxyEnv } from '../../../types/proxy-credentials.js';
+import type { ProxyEnv, TwitterCredentials } from '../../../types/proxy-credentials.js';
 
 const redactUsername = false;
 const maxAttempts = 9;
+const MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
+const ERROR_COOLDOWN_MS = 60_000;
+
+/** Isolate-local cooldowns keyed by `${username}:${endpointBucket}` -> expiresAtMs. */
+const accountCooldowns = new Map<string, number>();
+
+export type ProxyTwitterOptions = {
+  waitUntil?: (p: Promise<unknown>) => void;
+};
+
+export type ProxyTwitterJsonResult =
+  | {
+      ok: true;
+      status: number;
+      statusText: string;
+      headers: Headers;
+      json: unknown;
+      /** Populated when raw text differs from JSON (e.g. translation.json / live_video_stream). */
+      rawText?: string;
+    }
+  | {
+      ok: false;
+      response: Response;
+    };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (value !== null && typeof value === 'object') {
@@ -23,18 +47,74 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
+/** Extract the outermost `{...}` JSON object in O(1) without regex backtracking. */
+function extractJsonObject(rawBody: string): string {
+  const len = rawBody.length;
+  if (len >= 2 && rawBody.charCodeAt(0) === 123 && rawBody.charCodeAt(len - 1) === 125) {
+    return rawBody;
+  }
+  const first = rawBody.indexOf('{');
+  if (first === -1) return '{}';
+  const last = rawBody.lastIndexOf('}');
+  if (last <= first) return '{}';
+  return rawBody.slice(first, last + 1);
+}
+
+function endpointBucketForPath(requestPath: string): string {
+  if (requestPath.includes('/graphql/')) {
+    const lastSlash = requestPath.lastIndexOf('/');
+    if (lastSlash !== -1) return requestPath.slice(lastSlash + 1);
+  }
+  return requestPath;
+}
+
+function setAccountCooldown(username: string, bucket: string, expiresAtMs: number): void {
+  if (!username) return;
+  if (accountCooldowns.size > 2000) {
+    const now = Date.now();
+    for (const [k, exp] of accountCooldowns) {
+      if (exp <= now) accountCooldowns.delete(k);
+    }
+  }
+  const key = `${username}:${bucket}`;
+  const prev = accountCooldowns.get(key) ?? 0;
+  if (expiresAtMs > prev) {
+    accountCooldowns.set(key, expiresAtMs);
+  }
+}
+
+function buildAccountQueue(bucket: string): TwitterCredentials[] | null {
+  const rt = getTwitterProxyRuntime();
+  if (!rt.getShuffledTwitterAccounts) return null;
+  const all = rt.getShuffledTwitterAccounts();
+  if (all.length <= 1) return all;
+  const now = Date.now();
+  const healthy: TwitterCredentials[] = [];
+  const cooledDown: TwitterCredentials[] = [];
+  for (const acc of all) {
+    const exp = accountCooldowns.get(`${acc.username}:${bucket}`) ?? 0;
+    if (exp > now) {
+      cooledDown.push(acc);
+    } else {
+      healthy.push(acc);
+    }
+  }
+  return healthy.length > 0 ? [...healthy, ...cooledDown] : cooledDown;
+}
+
 /**
  * Generates an x-client-transaction-id, or returns null if it can't. Never throws.
  */
 async function generateTransactionId(
   method: string,
   path: string,
-  options: { refresh: boolean; required: boolean }
+  options: { refresh: boolean; required: boolean; waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<string | null> {
   try {
     const transaction = await getClientTransaction({
       refresh: options.refresh,
-      ignoreBackoff: options.required
+      ignoreBackoff: options.required,
+      waitUntil: options.waitUntil
     });
     return await transaction.generateTransactionId(method, path);
   } catch (e) {
@@ -43,22 +123,37 @@ async function generateTransactionId(
   }
 }
 
+function formatVariablesForAlert(url: URL): string {
+  let variablesDisplay = url.searchParams.get('variables') ?? '';
+  try {
+    if (variablesDisplay) {
+      variablesDisplay = JSON.stringify(JSON.parse(variablesDisplay), null, 2);
+    }
+  } catch {
+    variablesDisplay = url.search;
+  }
+  return variablesDisplay || url.search;
+}
+
 /**
- * Proxies an incoming request to api.x.com using session credentials, applying cookies, optional CSRF and x-client-transaction-id headers (best-effort except on paths that require it), and retrying with different accounts when upstream errors occur.
- *
- * May send a Discord alert if configured, strip leaked usernames from responses, and return a synthetic error response after repeated failures.
- *
- * @param request - The original incoming Request to forward
- * @param env - Environment/configuration values used by the proxy (for example webhook and feature flags)
- * @returns The response returned to the caller reflecting the proxied api.x.com response (status, headers, and possibly transformed body) or an error response when retries are exhausted
+ * Core in-process proxy returning the already-parsed JSON object so in-process callers
+ * (`twitterFetch`) avoid re-serializing and re-parsing the entire GraphQL response.
  */
-export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Promise<Response> {
+export async function proxyTwitterJson(
+  request: Request,
+  env: ProxyEnv,
+  options: ProxyTwitterOptions = {}
+): Promise<ProxyTwitterJsonResult> {
   const url = new URL(request.url);
   const apiUrl = `https://api.x.com${url.pathname}${url.search}`;
-  const requestPath = url.pathname.split('?')[0];
+  const requestPath = url.pathname;
+  const endpointBucket = endpointBucketForPath(requestPath);
+  const graphql = apiUrl.includes('graphql');
+  const keepRawBody = apiUrl.includes('translation.json') || apiUrl.includes('live_video_stream');
 
   const headers = new Headers(request.headers);
   headers.delete('x-guest-token');
+  headers.delete('Accept-Encoding');
 
   let existingCookies = request.headers.get('Cookie');
 
@@ -71,18 +166,20 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
     signal: request.signal
   };
 
-  const textDecoder = new TextDecoder('utf-8');
-
   let response!: Response;
   let json: unknown;
   let errors: boolean;
-  let decodedBody!: string;
+  let rawText: string | undefined;
   let attempts = 0;
   const transactionIdRequired = requiresTransactionId(apiUrl);
   let transactionIdFailed = false;
 
+  const accountQueue = buildAccountQueue(endpointBucket);
+  let queueIndex = 0;
+
   do {
     errors = false;
+    rawText = undefined;
 
     // Sent on every request. Most paths fail open and go out without it; paths that
     // require it count a generation failure as a failed attempt and retry with a
@@ -90,15 +187,18 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
     headers.delete('x-client-transaction-id');
     const transactionId = await generateTransactionId(request.method, requestPath, {
       refresh: transactionIdRequired && (attempts > 1 || transactionIdFailed),
-      required: transactionIdRequired
+      required: transactionIdRequired,
+      waitUntil: options.waitUntil
     });
     transactionIdFailed = transactionId === null;
     if (transactionId) {
       headers.set('x-client-transaction-id', transactionId);
     }
 
-    const { authToken, csrfToken, username } = getTwitterProxyRuntime().getRandomTwitterAccount();
-    const graphql = apiUrl.includes('graphql');
+    const { authToken, csrfToken, username } =
+      accountQueue && accountQueue.length > 0
+        ? accountQueue[queueIndex++ % accountQueue.length]!
+        : getTwitterProxyRuntime().getRandomTwitterAccount();
     const authValid = typeof authToken === 'string' && authToken.trim().length > 0;
     const csrfValid = !graphql || (typeof csrfToken === 'string' && csrfToken.trim().length > 0);
 
@@ -122,30 +222,27 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
       const cookies = mergeCookies(existingCookies?.toString(), newCookies);
 
       headers.set('Cookie', cookies);
-      headers.delete('Accept-Encoding');
-
       newRequestInit.headers = headers;
 
       const newRequest = new Request(apiUrl, newRequestInit);
-      const startTime = performance.now();
       response = await fetch(newRequest);
-      const endTime = performance.now();
-      console.log(`Fetch completed in ${endTime - startTime}ms`);
 
-      const rawBody = textDecoder.decode(await response.arrayBuffer());
-      decodedBody = rawBody.match(/\{[\s\S]+\}/gm)?.[0] || '{}';
+      const rawBody = await response.text();
+      const decodedBody = extractJsonObject(rawBody);
 
-      const rateLimitRemaining = response.headers.get('x-rate-limit-remaining') ?? 'N/A';
-      console.log(`Rate limit remaining for account: ${rateLimitRemaining}`);
-      const rateLimitReset = response.headers.get('x-rate-limit-reset') ?? '0';
-      const rateLimitResetDate = new Date(Number(rateLimitReset) * 1000);
-      console.log(`Rate limit reset for account: ${rateLimitResetDate}`);
+      const rateLimitRemaining = response.headers.get('x-rate-limit-remaining');
+      const rateLimitReset = response.headers.get('x-rate-limit-reset');
+      if (rateLimitRemaining === '0' || response.status === 429) {
+        const now = Date.now();
+        const resetMs = rateLimitReset ? Number(rateLimitReset) * 1000 : 0;
+        const expiresAt =
+          Number.isFinite(resetMs) && resetMs > now
+            ? Math.min(resetMs, now + MAX_RATE_LIMIT_COOLDOWN_MS)
+            : now + ERROR_COOLDOWN_MS;
+        setAccountCooldown(username, endpointBucket, expiresAt);
+      }
 
       try {
-        console.log('---------------------------------------------');
-        console.log(
-          `Attempt #${attempts + 1} with account ${redactUsername ? '[REDACTED]' : username}`
-        );
         json = JSON.parse(decodedBody) as unknown;
 
         if (
@@ -154,7 +251,7 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
         ) {
           const outcome = classifyAPIErrors(json, decodedBody, response.status);
           if (outcome.action === 'respond') {
-            return outcome.response;
+            return { ok: false, response: outcome.response };
           }
           if (outcome.action === 'ignore') {
             errors = false;
@@ -163,33 +260,28 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
           }
         }
 
-        let variablesDisplay = url.searchParams.get('variables') ?? '';
-        try {
-          if (variablesDisplay) {
-            variablesDisplay = JSON.stringify(JSON.parse(variablesDisplay), null, 2);
-          }
-        } catch {
-          variablesDisplay = url.search;
-        }
-        if (!variablesDisplay) {
-          variablesDisplay = url.search;
-        }
-
         if (env.EXCEPTION_DISCORD_WEBHOOK && errors) {
-          try {
-            await sendDiscordAlert(
-              env,
-              username,
-              requestPath,
-              asRecord(json)?.['errors'],
-              variablesDisplay
-            );
-          } catch (alertErr) {
+          const alertPromise = sendDiscordAlert(
+            env,
+            username,
+            requestPath,
+            asRecord(json)?.['errors'],
+            formatVariablesForAlert(url)
+          ).catch(alertErr => {
             console.error('Discord exception alert failed', {
               username: redactUsername ? '[REDACTED]' : username,
               requestPath,
               error: alertErr
             });
+          });
+          if (options.waitUntil) {
+            try {
+              options.waitUntil(alertPromise);
+            } catch {
+              await alertPromise;
+            }
+          } else {
+            await alertPromise;
           }
         }
 
@@ -201,37 +293,63 @@ export async function proxyTwitterRequest(request: Request, env: ProxyEnv): Prom
           errors = true;
         }
 
-        if (rawBody.includes(username)) {
+        if (!errors && username && rawBody.includes(username)) {
           console.log('Username is leaking, vaporizing object...');
-          decodedBody = JSON.stringify(filterObject(json, username));
+          json = filterObject(json, username);
         }
       } catch (e) {
         console.log('Error parsing JSON:', e);
         errors = true;
       }
 
-      if (apiUrl.includes('translation.json') || apiUrl.includes('live_video_stream')) {
-        decodedBody = rawBody;
+      if (errors) {
+        setAccountCooldown(username, endpointBucket, Date.now() + ERROR_COOLDOWN_MS);
+      } else if (keepRawBody) {
+        rawText = rawBody;
       }
     }
 
     if (errors) {
-      console.log(`Account is not working, trying another one...`);
       attempts++;
       if (attempts > maxAttempts) {
         console.log('Maximum failed attempts reached');
-        return jsonError('Maximum failed attempts reached', 502);
+        return { ok: false, response: jsonError('Maximum failed attempts reached', 502) };
       }
     }
   } while (errors);
 
-  const decodedResponse = new Response(decodedBody, {
+  return {
+    ok: true,
     status: response.status,
     statusText: response.statusText,
-    headers: response.headers
+    headers: response.headers,
+    json,
+    rawText
+  };
+}
+
+/**
+ * Proxies an incoming request to api.x.com using session credentials, applying cookies, optional CSRF and x-client-transaction-id headers (best-effort except on paths that require it), and retrying with different accounts when upstream errors occur.
+ *
+ * May send a Discord alert if configured, strip leaked usernames from responses, and return a synthetic error response after repeated failures.
+ *
+ * @param request - The original incoming Request to forward
+ * @param env - Environment/configuration values used by the proxy (for example webhook and feature flags)
+ * @returns The response returned to the caller reflecting the proxied api.x.com response (status, headers, and possibly transformed body) or an error response when retries are exhausted
+ */
+export async function proxyTwitterRequest(
+  request: Request,
+  env: ProxyEnv,
+  options: ProxyTwitterOptions = {}
+): Promise<Response> {
+  const result = await proxyTwitterJson(request, env, options);
+  if (!result.ok) {
+    return result.response;
+  }
+  const body = result.rawText !== undefined ? result.rawText : JSON.stringify(result.json);
+  return new Response(body, {
+    status: result.status,
+    statusText: result.statusText,
+    headers: result.headers
   });
-
-  console.log(`Got our response with code ${response.status}, we're done here!`);
-
-  return decodedResponse;
 }

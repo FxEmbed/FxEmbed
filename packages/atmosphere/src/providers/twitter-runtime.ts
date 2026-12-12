@@ -11,7 +11,6 @@ export type TwitterProviderEnv = {
   baseHeaders: Record<string, string>;
   guestTokenMaxAge: number;
   mosaicDomainList: string[];
-  /** Bluesky mosaics when used from shared helpers */
   mosaicBskyDomainList: string[];
   polyglotDomainList: string[];
   apiHostList: string[];
@@ -57,6 +56,7 @@ export type TwitterProxyRuntime = {
   hasBundledEncryptedCredentials: () => boolean;
   hasDecryptedCredentials: () => boolean;
   getRandomTwitterAccount: () => TwitterCredentials;
+  getShuffledTwitterAccounts?: () => TwitterCredentials[];
 };
 
 let twitterProxy: TwitterProxyRuntime | null = null;

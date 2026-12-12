@@ -43,14 +43,21 @@ function dedupeParamList(parameters: unknown[]): void {
   }
 }
 
-/** Same behavior as `OpenAPIHono#doc`, plus parameter description deduplication. */
+/** Same behavior as `OpenAPIHono#doc`, plus parameter description deduplication and static memoization. */
 export function registerOpenApiJsonRoute(
   app: OpenAPIHono,
   path: string,
   configureObject: Parameters<OpenAPIHono['doc']>[1],
   configureGenerator?: Parameters<OpenAPIHono['doc']>[2]
 ): void {
+  const isStatic =
+    typeof configureObject !== 'function' && typeof configureGenerator !== 'function';
+  let cachedJson: string | null = null;
+
   app.get(path, c => {
+    if (isStatic && cachedJson !== null) {
+      return c.body(cachedJson, 200, { 'content-type': 'application/json; charset=UTF-8' });
+    }
     const objectConfig =
       typeof configureObject === 'function' ? configureObject(c) : configureObject;
     const generatorConfig =
@@ -58,6 +65,10 @@ export function registerOpenApiJsonRoute(
     try {
       const document = app.getOpenAPIDocument(objectConfig, generatorConfig);
       dedupeOpenApiParameterDescriptions(document as Record<string, unknown>);
+      if (isStatic) {
+        cachedJson = JSON.stringify(document);
+        return c.body(cachedJson, 200, { 'content-type': 'application/json; charset=UTF-8' });
+      }
       return c.json(document);
     } catch (e) {
       return c.json(e, 500);

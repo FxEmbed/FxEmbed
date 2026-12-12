@@ -1,7 +1,6 @@
 import { Context } from 'hono';
 import { ContentfulStatusCode } from 'hono/utils/http-status';
 import i18next from 'i18next';
-import icu from 'i18next-icu';
 import { Constants } from '../constants';
 import { handleQuote } from '../helpers/quote';
 import { isTombstone, withLocalizedTombstoneMessage } from '../helpers/tombstone';
@@ -20,7 +19,7 @@ import { renderInstantView } from '../render/instantview';
 import { constructTwitterThread } from '@fxembed/atmosphere/providers/twitter/conversation';
 import { twitterBuildHostFromContext } from '../providers/twitter/build-host-adapter';
 import { Experiment, experimentCheck } from '../experiments';
-import translationResources from '../../i18n/resources';
+import { ensureI18nLanguage } from '../helpers/i18n';
 import { constructBlueskyThread } from '@fxembed/atmosphere/providers/bluesky/conversation';
 import { blueskyBuildHostFromContext } from '../providers/bluesky/build-host-adapter';
 import { DataProvider } from '../enum';
@@ -332,11 +331,7 @@ export const handleStatus = async (
 
   let overrideMedia: APIMedia | undefined;
 
-  await i18next.use(icu).init({
-    lng: normalizeLanguage(language ?? status.lang ?? 'en'),
-    resources: translationResources,
-    fallbackLng: 'en'
-  });
+  await ensureI18nLanguage(language ?? status.lang ?? 'en');
 
   // Check if mediaNumber exists, and if that media exists in status.media.all. If it does, we'll store overrideMedia variable
   if (mediaNumber && status.media && status.media.all && status.media.all[mediaNumber - 1]) {
@@ -422,7 +417,8 @@ export const handleStatus = async (
 
   let authorText = getSocialProof(status as APIStatus) || Strings.DEFAULT_AUTHOR_TEXT;
   const engagementText = authorText.replace(/ {4}/g, ' ');
-  const originalSiteName = getBranding(c).name;
+  const branding = getBranding(c);
+  const originalSiteName = branding.name;
   let siteName = originalSiteName;
 
   if ((status as APITwitterStatus).article && isTelegram && useIV) {
@@ -504,7 +500,7 @@ export const handleStatus = async (
   }
 
   if (!flags.gallery) {
-    headers.push(`<meta property="theme-color" content="${getBranding(c).color}"/>`);
+    headers.push(`<meta property="theme-color" content="${branding.color}"/>`);
     headers.push(`<meta property="twitter:title" content="${authorLabel}"/>`);
   }
 
@@ -869,7 +865,6 @@ export const handleStatus = async (
 
     let provider = '';
     const mediaType = overrideMedia ?? (status as APITwitterStatus).media.videos?.[0]?.type;
-    const branding = getBranding(c);
 
     if (mediaType === 'gif') {
       provider = i18next.t('gifIndicator', { brandingName: branding.name });
@@ -880,7 +875,7 @@ export const handleStatus = async (
       provider = providerEngagementText;
     }
 
-    const iconSet = getBranding(c).activityIcons;
+    const iconSet = branding.activityIcons;
     const icons = Array.isArray(iconSet)
       ? iconSet[Math.floor(Math.random() * iconSet.length)]
       : iconSet;
@@ -901,7 +896,7 @@ export const handleStatus = async (
     headers.push(
       `<link rel="alternate" href="{base}/owoembed?text={text}&status={status}&author={author}{provider}" type="application/json+oembed" title="{name}">`.format(
         {
-          base: `https://${getBranding(c).domains[0]}`,
+          base: `https://${branding.domains[0]}`,
           text: encodeURIComponent(truncateWithEllipsis(authorText, 255)),
           status: encodeURIComponent(statusId),
           author: encodeURIComponent(status.author.screen_name || ''),
