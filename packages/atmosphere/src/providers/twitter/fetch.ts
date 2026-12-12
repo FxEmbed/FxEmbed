@@ -93,6 +93,24 @@ export const twitterFetch = async (
     let activate: Response | null = null;
     let activeGuestState: GuestTokenState | null = null;
 
+    // An encrypted bundle may contain accounts only for other providers.
+    if (useElongator && host.twitterProxy === undefined) {
+      try {
+        if (host.credentialKey) {
+          const rt = getTwitterProxyRuntime();
+          await rt.initCredentials(host.credentialKey);
+          useElongator = rt.hasDecryptedCredentials();
+        } else {
+          useElongator = false;
+        }
+      } catch (error) {
+        console.error('Failed to initialize Twitter credentials', error);
+        if (elongatorRequired) return {};
+        useElongator = false;
+      }
+      if (!useElongator) wasAccountProxyDisabled = true;
+    }
+
     if (!useElongator) {
       activeGuestState = getGuestTokenState();
       const csrfToken = crypto.randomUUID().replace(/-/g, '');
@@ -160,53 +178,38 @@ export const twitterFetch = async (
       } else if (useElongator && host.credentialKey) {
         const headers2 = { ...headers };
         headers2['x-twitter-auth-type'] = 'OAuth2Session';
-        const rt = getTwitterProxyRuntime();
-        await rt.initCredentials(host.credentialKey);
-        if (rt.hasDecryptedCredentials()) {
-          const proxyResult = await withTimeout((signal: AbortSignal) =>
-            proxyTwitterJson(
-              new Request(url, {
-                method: method ?? 'GET',
-                headers: headers2,
-                signal,
-                body
-              }),
-              {
-                CREDENTIAL_KEY: host.credentialKey,
-                EXCEPTION_DISCORD_WEBHOOK: host.exceptionWebhookUrl
-              },
-              { waitUntil: host.waitUntil }
-            )
-          );
-          if (proxyResult.ok) {
-            responseHeaders = proxyResult.headers;
-            if (proxyResult.rawText !== undefined) {
-              try {
-                response = JSON.parse(proxyResult.rawText);
-              } catch (_e) {
-                if (proxyResult.rawText.split('\n').length > 1) {
-                  response = detokenize(proxyResult.rawText);
-                } else {
-                  throw new Error(`Failed to parse response as JSON ${_e}`, { cause: _e });
-                }
+        const proxyResult = await withTimeout((signal: AbortSignal) =>
+          proxyTwitterJson(
+            new Request(url, {
+              method: method ?? 'GET',
+              headers: headers2,
+              signal,
+              body
+            }),
+            {
+              CREDENTIAL_KEY: host.credentialKey,
+              EXCEPTION_DISCORD_WEBHOOK: host.exceptionWebhookUrl
+            },
+            { waitUntil: host.waitUntil }
+          )
+        );
+        if (proxyResult.ok) {
+          responseHeaders = proxyResult.headers;
+          if (proxyResult.rawText !== undefined) {
+            try {
+              response = JSON.parse(proxyResult.rawText);
+            } catch (_e) {
+              if (proxyResult.rawText.split('\n').length > 1) {
+                response = detokenize(proxyResult.rawText);
+              } else {
+                throw new Error(`Failed to parse response as JSON ${_e}`, { cause: _e });
               }
-            } else {
-              response = proxyResult.json;
             }
           } else {
-            apiRequest = proxyResult.response;
-            responseHeaders = apiRequest.headers;
+            response = proxyResult.json;
           }
         } else {
-          console.log('CREDENTIAL_KEY set but no bundled accounts; using guest API');
-          apiRequest = await withTimeout((signal: AbortSignal) =>
-            fetch(url, {
-              method: method,
-              headers: headers,
-              signal: signal,
-              body: body
-            })
-          );
+          apiRequest = proxyResult.response;
           responseHeaders = apiRequest.headers;
         }
       } else {
