@@ -1396,31 +1396,16 @@ const buildConversationReplies = async (
   host: TwitterBuildHost,
   language?: string
 ): Promise<Pick<SocialConversation, 'replies' | 'cursor'>> => {
-  const replies: APITwitterStatus[] = [];
-  await Promise.all(
+  // Promise.all preserves the timeline order even when an article needs another fetch.
+  const built = await Promise.all(
     bucket.replyStatuses.map(async s => {
+      const status = await buildAPITwitterStatus(host, s, language, null, false, false);
+      if (!status || isTombstone(status) || 'status' in status) return null;
       const tweetId = s.rest_id ?? s.legacy?.id_str ?? '';
-      let builtStatus = (await buildAPITwitterStatus(
-        host,
-        s,
-        language,
-        null,
-        false,
-        false
-      )) as APITwitterStatus;
-      if (builtStatus) {
-        builtStatus = await enrichArticleWithFullContent(
-          host,
-          builtStatus,
-          tweetId,
-          language,
-          false,
-          false
-        );
-        replies.push(builtStatus);
-      }
+      return enrichArticleWithFullContent(host, status, tweetId, language, false, false);
     })
   );
+  const replies = built.filter(reply => reply !== null);
 
   /* Expose the bottom cursor for reply pagination */
   const bottomCursor = bucket.cursors.find(
@@ -1538,35 +1523,46 @@ export const constructTwitterConversation = async (
     code: 200
   };
 
-  const conversationThreadResults = await Promise.all(
-    threadPieces.map(async piece => {
-      if (isTombstone(piece)) {
-        return piece;
-      }
-      const s = piece as GraphQLTwitterStatus;
-      const tweetId = s.rest_id ?? s.legacy?.id_str ?? '';
-      if (tweetId === id) {
-        return status;
-      }
-      const built = await buildAPITwitterStatus(host, s, language, author, false, false, 'thread');
-      if (isTombstone(built)) {
-        return built;
-      }
-      if ((built as FetchResults)?.status || built === null) {
-        return null;
-      }
-      let builtStatus = built as APITwitterStatus;
-      builtStatus = await enrichArticleWithFullContent(
-        host,
-        builtStatus,
-        tweetId,
-        language,
-        false,
-        false
-      );
-      return builtStatus;
-    })
-  );
+  const [conversationThreadResults, page] = await Promise.all([
+    Promise.all(
+      threadPieces.map(async piece => {
+        if (isTombstone(piece)) {
+          return piece;
+        }
+        const s = piece as GraphQLTwitterStatus;
+        const tweetId = s.rest_id ?? s.legacy?.id_str ?? '';
+        if (tweetId === id) {
+          return status;
+        }
+        const built = await buildAPITwitterStatus(
+          host,
+          s,
+          language,
+          author,
+          false,
+          false,
+          'thread'
+        );
+        if (isTombstone(built)) {
+          return built;
+        }
+        if ((built as FetchResults)?.status || built === null) {
+          return null;
+        }
+        let builtStatus = built as APITwitterStatus;
+        builtStatus = await enrichArticleWithFullContent(
+          host,
+          builtStatus,
+          tweetId,
+          language,
+          false,
+          false
+        );
+        return builtStatus;
+      })
+    ),
+    buildConversationReplies(bucket, host, language)
+  ]);
 
   for (const entry of conversationThreadResults) {
     if (entry !== null) {
@@ -1574,7 +1570,6 @@ export const constructTwitterConversation = async (
     }
   }
 
-  const page = await buildConversationReplies(bucket, host, language);
   socialConversation.replies = page.replies;
   socialConversation.cursor = page.cursor;
 

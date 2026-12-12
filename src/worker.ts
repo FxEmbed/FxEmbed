@@ -1,5 +1,4 @@
 import { Env, Hono } from 'hono';
-import { timing } from 'hono/timing';
 import { logger } from 'hono/logger';
 import { sentry } from '@hono/sentry';
 import { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -83,7 +82,8 @@ setTwitterProxyRuntime({
   initCredentials: proxyCreds.initCredentials,
   hasBundledEncryptedCredentials: proxyCreds.hasBundledEncryptedCredentials,
   hasDecryptedCredentials: proxyCreds.hasDecryptedCredentials,
-  getRandomTwitterAccount: proxyCreds.getRandomTwitterAccount
+  getRandomTwitterAccount: proxyCreds.getRandomTwitterAccount,
+  getShuffledTwitterAccounts: proxyCreds.getShuffledTwitterAccounts
 });
 import { api } from './realms/api/router';
 import { twitter } from './realms/twitter/router';
@@ -98,6 +98,14 @@ import { instagram } from './realms/instagram/router';
 const noCache = 'max-age=0, no-cache, no-store, must-revalidate';
 const embeddingClientRegex =
   /(discordbot|telegrambot|facebook|whatsapp|firefox\/92|vkshare|revoltchat|preview|iframely)/gi;
+
+const API_HOST_SET = new Set(Constants.API_HOST_LIST);
+const BLUESKY_API_HOST_SET = new Set(Constants.BLUESKY_API_HOST_LIST);
+const ATMOSPHERE_API_HOST_SET = new Set(Constants.ATMOSPHERE_API_HOST_LIST);
+const STANDARD_DOMAIN_SET = new Set(Constants.STANDARD_DOMAIN_LIST);
+const STANDARD_BSKY_DOMAIN_SET = new Set(Constants.STANDARD_BSKY_DOMAIN_LIST);
+const STANDARD_TIKTOK_DOMAIN_SET = new Set(Constants.STANDARD_TIKTOK_DOMAIN_LIST);
+const STANDARD_INSTAGRAM_DOMAIN_SET = new Set(Constants.STANDARD_INSTAGRAM_DOMAIN_LIST);
 
 /* This is the root app which contains route trees for multiple "realms".
 
@@ -129,25 +137,25 @@ export const app = new Hono<{
     const baseHostName = url.hostname.split('.').slice(-2).join('.');
     let realm = 'twitter';
     /* Override if in API_HOST_LIST. Note that we have to check full hostname for this. */
-    if (Constants.API_HOST_LIST.includes(url.hostname)) {
+    if (API_HOST_SET.has(url.hostname)) {
       realm = 'api';
       console.log('API realm');
-    } else if (Constants.BLUESKY_API_HOST_LIST.includes(url.hostname)) {
+    } else if (BLUESKY_API_HOST_SET.has(url.hostname)) {
       realm = 'blueskyapi';
       console.log('Bluesky API realm');
-    } else if (Constants.ATMOSPHERE_API_HOST_LIST.includes(url.hostname)) {
+    } else if (ATMOSPHERE_API_HOST_SET.has(url.hostname)) {
       realm = 'atmosphere';
       console.log('Atmosphere API realm');
-    } else if (Constants.STANDARD_DOMAIN_LIST.includes(baseHostName)) {
+    } else if (STANDARD_DOMAIN_SET.has(baseHostName)) {
       realm = 'twitter';
       console.log('Twitter realm');
-    } else if (Constants.STANDARD_BSKY_DOMAIN_LIST.includes(baseHostName)) {
+    } else if (STANDARD_BSKY_DOMAIN_SET.has(baseHostName)) {
       realm = 'bluesky';
       console.log('Bluesky realm');
-    } else if (Constants.STANDARD_TIKTOK_DOMAIN_LIST.includes(baseHostName)) {
+    } else if (STANDARD_TIKTOK_DOMAIN_SET.has(baseHostName)) {
       realm = 'tiktok';
       console.log('TikTok realm');
-    } else if (Constants.STANDARD_INSTAGRAM_DOMAIN_LIST.includes(baseHostName)) {
+    } else if (STANDARD_INSTAGRAM_DOMAIN_SET.has(baseHostName)) {
       realm = 'instagram';
       console.log('Instagram realm');
     } else if (
@@ -253,7 +261,6 @@ app.use('*', async (c, next) => {
 });
 
 app.use('*', cacheMiddleware());
-app.use('*', timing({ enabled: false }));
 
 app.get('/', c => {
   c.header('cache-control', noCache);

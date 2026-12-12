@@ -242,8 +242,10 @@ export type CacheApiStoreOptions = {
 const MAX_URL_KEY_LENGTH = 1024;
 const EXPIRES_HEADER = 'x-atmosphere-expires';
 
+const textEncoder = new TextEncoder();
+
 const sha256Hex = async (input: string): Promise<string> => {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(input));
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 };
 

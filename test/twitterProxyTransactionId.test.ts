@@ -4,9 +4,15 @@
  * require it (SearchTimeline) are never sent without it.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { proxyTwitterRequest } from '../packages/atmosphere/src/providers/twitter/proxy/handler.js';
-import { setTwitterProxyRuntime } from '../packages/atmosphere/src/providers/twitter-runtime.js';
-import { resetClientTransactionCache } from '../packages/atmosphere/src/providers/twitter/proxy/transaction/transaction.js';
+import {
+  proxyTwitterRequest,
+  resetTwitterAccountCooldowns
+} from '../packages/atmosphere/src/providers/twitter/proxy/handler.js';
+import * as twitterRuntime from '../packages/atmosphere/src/providers/twitter-runtime.js';
+import {
+  getClientTransaction,
+  resetClientTransactionCache
+} from '../packages/atmosphere/src/providers/twitter/proxy/transaction/transaction.js';
 import homeHtml from './fixtures/xweb/home.html?raw';
 import currentEntryJs from './fixtures/xweb/entry-client-logged-out-DoPLEsOO.js?raw';
 import middlewareChunk from './fixtures/xweb/DY5yQU7B.trimmed.js?raw';
@@ -30,7 +36,7 @@ const SEARCH_PATH = '/graphql/abc/SearchTimeline?variables=%7B%7D';
 
 type ApiCall = { url: string; transactionId: string | null };
 
-function serve(options: { xWeb: boolean }) {
+function serve(options: { xWeb: boolean; respond?: (request: Request) => Response }) {
   const apiCalls: ApiCall[] = [];
   let homeFetches = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -38,7 +44,7 @@ function serve(options: { xWeb: boolean }) {
     const url = request.url;
     if (url.startsWith('https://api.x.com/')) {
       apiCalls.push({ url, transactionId: request.headers.get('x-client-transaction-id') });
-      return Response.json({ data: { ok: true } });
+      return options.respond?.(request) ?? Response.json({ data: { ok: true } });
     }
     // ClientTransaction.create(true) appends a cache-busting query to the home page URL
     const key = url.startsWith(HOME_URL) ? HOME_URL : url;
@@ -57,7 +63,7 @@ describe('proxy x-client-transaction-id', () => {
   beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    setTwitterProxyRuntime({
+    vi.spyOn(twitterRuntime, 'getTwitterProxyRuntime').mockReturnValue({
       initCredentials: async () => {},
       hasBundledEncryptedCredentials: () => true,
       hasDecryptedCredentials: () => true,
@@ -67,6 +73,7 @@ describe('proxy x-client-transaction-id', () => {
         csrfToken: 'csrf'
       })
     });
+    resetTwitterAccountCooldowns();
     resetClientTransactionCache();
     await caches.default.delete(HOME_URL);
   });
@@ -76,12 +83,26 @@ describe('proxy x-client-transaction-id', () => {
     vi.unstubAllGlobals();
   });
 
-  test('sends a transaction id on ordinary paths', async () => {
+  test('matches main’s complete transaction headers across a second boundary', async () => {
+    // Recorded from main (624ddb93) with the saved x-web fixtures. Pin both inputs
+    // that vary per request so the entire header, including the hash, is comparable.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_793_836_800_123);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     const { apiCalls } = serve({ xWeb: true });
     const response = await proxy(TWEET_PATH);
     expect(response.status).toBe(200);
-    expect(apiCalls).toHaveLength(1);
-    expect(atob(apiCalls[0].transactionId ?? '').length).toBe(70);
+    clock.mockReturnValue(1_793_836_800_999);
+    random.mockReturnValue(127 / 256);
+    await proxy(SEARCH_PATH);
+    clock.mockReturnValue(1_793_836_801_000);
+    random.mockReturnValue(255 / 256);
+    await proxy(SEARCH_PATH);
+
+    expect(apiCalls.map(call => call.transactionId)).toEqual([
+      'AEu3507Ik7YcOIK603uDlrlXOtyeSbRjB2uAnx/1Fjcr+pi0i9aVC1zSGcC4rtxZkJBjnAZ+bkjwecVK23r1W5V0oQoYAw',
+      'fzTImDG37MljR/3FrAT86cYoRaPhNssceBT/4GCKaUhUhefL9KnqdCOtZr/H0aMm7+8c43k3WmdgalXMPtWJe3G6ttDrfA',
+      '/7RIGLE3bEnjx31FLIR8aUaoxSNhtkuc+JR/YOAK6cjUBWdLdClq9KMt5j9HUSOmb26cY/n1Fp0b4dJ12Cb65uXfFTzg/A'
+    ]);
   });
 
   test('reuses the generator across requests instead of re-reading x.com/home', async () => {
@@ -119,5 +140,69 @@ describe('proxy x-client-transaction-id', () => {
     expect(response.status).toBe(200);
     expect(apiCalls).toHaveLength(1);
     expect(apiCalls[0].transactionId).toBeTruthy();
+  });
+
+  test('a shared state hit for a required request preserves the failure backoff', async () => {
+    serve({ xWeb: true });
+    const tx = await getClientTransaction();
+    serve({ xWeb: false });
+    await expect(getClientTransaction({ refresh: true })).rejects.toThrow();
+    const cached = await getClientTransaction({ ignoreBackoff: true });
+    expect(cached.exportState()).toEqual(tx.exportState());
+    await expect(getClientTransaction()).rejects.toThrow('recent failure');
+  });
+
+  function serveAccountQueue(...responses: Response[]) {
+    const accounts = ['first', 'second'].map(username => ({
+      username,
+      authToken: username,
+      csrfToken: 'csrf'
+    }));
+    twitterRuntime.getTwitterProxyRuntime().getShuffledTwitterAccounts = () => accounts;
+    const order: string[] = [];
+    serve({
+      xWeb: false,
+      respond(request) {
+        order.push(request.headers.get('cookie')!.match(/auth_token=([^;]+)/)![1]);
+        return responses.shift() ?? Response.json({ data: true });
+      }
+    });
+    return order;
+  }
+
+  test.each([{}, { errors: [{ code: 29 }] }])(
+    'retries content failures without cooling down the account (%j)',
+    async body => {
+      const order = serveAccountQueue(Response.json(body));
+      await proxy(TWEET_PATH);
+      await proxy(TWEET_PATH);
+      expect(order).toEqual(['first', 'second', 'first']);
+    }
+  );
+
+  test.each([
+    [401, 0],
+    [403, 0],
+    [429, 0],
+    [200, 88],
+    [200, 89]
+  ])('deprioritizes account failures (HTTP %i, code %i)', async (status, code) => {
+    const order = serveAccountQueue(Response.json({ errors: [{ code }] }, { status }));
+    await proxy(TWEET_PATH);
+    await proxy(TWEET_PATH);
+    expect(order).toEqual(['first', 'second', 'second']);
+  });
+
+  test('tries the earliest reset first when all accounts are on cooldown', async () => {
+    const order = serveAccountQueue(
+      new Response('', {
+        status: 429,
+        headers: { 'x-rate-limit-reset': String(Math.floor(Date.now() / 1000) + 900) }
+      }),
+      new Response('', { status: 401 })
+    );
+    await proxy(TWEET_PATH);
+    await proxy(TWEET_PATH);
+    expect(order).toEqual(['first', 'second', 'first', 'second']);
   });
 });

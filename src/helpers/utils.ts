@@ -1,18 +1,27 @@
+const SANITIZE_MAP: Record<string, string> = {
+  '"': '&#34;',
+  "'": '&#39;',
+  '<': '&lt;',
+  '>': '&gt;'
+};
+const SANITIZE_RE = /["'<>]/g;
+
 export const sanitizeText = (text: string) => {
-  return text
-    .replace(/"/g, '&#34;')
-    .replace(/'/g, '&#39;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  return text.replace(SANITIZE_RE, ch => SANITIZE_MAP[ch]!);
 };
 
+const UNESCAPE_MAP: Record<string, string> = {
+  '&#34;': '"',
+  '&#39;': "'",
+  '&lt;': '<',
+  '&gt;': '>',
+  '&amp;': '&'
+};
+const UNESCAPE_RE = /&#34;|&#39;|&lt;|&gt;|&amp;/g;
+
 export const unescapeText = (text: string) => {
-  return text
-    .replace(/&#34;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
+  if (!text.includes('&')) return text;
+  return text.replace(UNESCAPE_RE, ent => UNESCAPE_MAP[ent]!);
 };
 
 export const formatReplyingToAuthorLabel = (replyingTo: {
@@ -23,9 +32,13 @@ export const formatReplyingToAuthorLabel = (replyingTo: {
   return displayName ? `${displayName} (@${replyingTo.screen_name})` : `@${replyingTo.screen_name}`;
 };
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
 export const truncateWithEllipsis = (str: string, maxLength: number): string => {
-  const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
-  const segments = segmenter.segment(str);
+  if (str.length < maxLength) {
+    return str;
+  }
+  const segments = GRAPHEME_SEGMENTER.segment(str);
   let truncated = '';
   let length = 0;
 

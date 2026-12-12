@@ -4,6 +4,7 @@ import type { SocialConversation, SocialThread } from '../src/types/apiStatus';
 import { app } from '../src/worker';
 import { botHeaders, twitterBaseUrl } from './helpers/data';
 import harness from './helpers/harness';
+import replyPage from './mocks/TweetDetail/20.cursor.json';
 import tweetMock from './mocks/TweetResultByRestId/1848831595014459513.json';
 
 /** Legacy `/status/:id` JSON envelope (global `TweetAPIResponse` is not a module export). */
@@ -202,6 +203,46 @@ test('API v2 /2/conversation returns the next replies for a cursor', async () =>
   expect(body.thread?.map(status => status.id)).toEqual(['20']);
   expect(body.replies?.map(status => status.id)).toEqual(['21']);
   expect(body.cursor?.bottom).toEqual('next-page-cursor');
+});
+
+test('API v2 /2/conversation preserves ranked order when the first reply needs article enrichment', async () => {
+  const page = structuredClone(replyPage);
+  const [module] = page.data.threaded_conversation_with_injections_v2.instructions[0].entries;
+  const items = module.content.items!;
+  const second = structuredClone(items[0]);
+  const tweet = second.item.itemContent.tweet_results.result;
+  second.entryId = 'conversationthread-21-tweet-22';
+  tweet.rest_id = tweet.legacy.id_str = '22';
+  items.push(second);
+  Object.assign(items[0].item.itemContent.tweet_results.result, {
+    article: { article_results: { result: { title: 'First reply' } } }
+  });
+
+  let articleRequested = false;
+  const result = await app.request(
+    new Request('https://api.fxtwitter.com/2/conversation/20?cursor=ranked', {
+      headers: botHeaders
+    }),
+    undefined,
+    {
+      TwitterProxy: {
+        fetch: async (request: string) => {
+          const path = new URL(request).pathname;
+          if (path.endsWith('/TweetDetail') || path.endsWith('/ConversationTimeline')) {
+            return Response.json(page);
+          }
+          if (path.endsWith('/TweetResultsByRestIds')) {
+            articleRequested = true;
+            return Response.json({ data: { tweetResult: [] } });
+          }
+          return harness.TwitterProxy.fetch(request);
+        }
+      }
+    }
+  );
+  const body = (await result.json()) as SocialConversation;
+  expect(articleRequested).toBe(true);
+  expect(body.replies?.map(reply => reply.id)).toEqual(['21', '22']);
 });
 
 test('API v2 /2/conversation keeps a cursor page when the focal lookup fails', async () => {

@@ -26,6 +26,23 @@ interface GraphQLRequest {
   cache?: GraphQLCachePolicy;
 }
 
+const staticQuerySuffixCache = new WeakMap<GraphQLQuery, string>();
+
+function getStaticQuerySuffix(query: GraphQLQuery): string {
+  const cached = staticQuerySuffixCache.get(query);
+  if (cached !== undefined) return cached;
+  let suffix = '';
+  if (query.featureKeys && query.featureKeys.length > 0) {
+    const features = pickTwitterGqlFeatures(query.featureKeys);
+    suffix += `&features=${encodeURIComponent(JSON.stringify(features))}`;
+  }
+  if (query.fieldToggles) {
+    suffix += `&fieldToggles=${encodeURIComponent(JSON.stringify(query.fieldToggles))}`;
+  }
+  staticQuerySuffixCache.set(query, suffix);
+  return suffix;
+}
+
 export const graphqlRequest = async (
   host: TwitterBuildHost,
   request: GraphQLRequest
@@ -46,19 +63,13 @@ export const graphqlRequest = async (
       return hit;
     }
   }
-  console.log(`📤 ${query.queryName} (${JSON.stringify(variables)})`);
   const allVariables = { ...query.variables, ...(variables ?? {}) };
   const { apiRoot } = getTwitterProviderEnv();
 
-  let url = `${apiRoot}/graphql/${query.queryId}/${query.queryName}`;
-  url += `?variables=${encodeURIComponent(JSON.stringify(allVariables))}`;
-  if (query.featureKeys && query.featureKeys.length > 0) {
-    const features = pickTwitterGqlFeatures(query.featureKeys);
-    url += `&features=${encodeURIComponent(JSON.stringify(features))}`;
-  }
-  if (query.fieldToggles) {
-    url += `&fieldToggles=${encodeURIComponent(JSON.stringify(query.fieldToggles))}`;
-  }
+  const url =
+    `${apiRoot}/graphql/${query.queryId}/${query.queryName}` +
+    `?variables=${encodeURIComponent(JSON.stringify(allVariables))}` +
+    getStaticQuerySuffix(query);
   const response = await twitterFetch(host, {
     url,
     method: 'GET',

@@ -12,7 +12,12 @@
  * test exercises end to end (entry -> middleware chunk -> generator chunk).
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { ClientTransaction } from '../packages/atmosphere/src/providers/twitter/proxy/transaction/transaction.js';
+import {
+  ClientTransaction,
+  getClientTransaction,
+  handleXMigration,
+  resetClientTransactionCache
+} from '../packages/atmosphere/src/providers/twitter/proxy/transaction/transaction.js';
 import homeHtml from './fixtures/xweb/home.html?raw';
 import currentEntryJs from './fixtures/xweb/entry-client-logged-out-DoPLEsOO.js?raw';
 import middlewareChunk from './fixtures/xweb/DY5yQU7B.trimmed.js?raw';
@@ -51,6 +56,7 @@ describe('ClientTransaction indices extraction', () => {
   let consoleLogs: string[];
 
   beforeEach(async () => {
+    resetClientTransactionCache();
     consoleLogs = [];
     vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
       consoleLogs.push(args.map(a => (typeof a === 'string' ? a : String(a))).join(' '));
@@ -85,6 +91,99 @@ describe('ClientTransaction indices extraction', () => {
     // 48 key bytes + 4 time bytes + 16 hash bytes + 1 constant + 1 random xor byte
     expect(atob(id).length).toBe(70);
   });
+
+  test('decodes numeric and named references in migration inputs exactly once', async () => {
+    const requests: Request[] = [];
+    vi.stubGlobal('fetch', async (request: Request) => {
+      requests.push(request);
+      return new Response(
+        request.method === 'POST'
+          ? 'done'
+          : '<form name="f"><input name="tok" value="&#43;&#x2F;&#61;&plus;&amp;quot;&quot;"></form>'
+      );
+    });
+    expect(await handleXMigration()).toBe('done');
+    const body = await requests[1].formData();
+    expect(body.get('tok')).toBe('+/=+&quot;"');
+  });
+
+  test('decodes the verification key and uses the second direct child of the frame group', async () => {
+    const html = homeHtml
+      .replace('H/UW', 'H&#x2F;UW')
+      .replace(
+        /(<svg [^>]*id="loading-x-anim-\d+"[^>]*>)<g><path [^>]*><\/path>/g,
+        '$1<defs><path d="decoy"/><path d="decoy"/></defs><g><!-- ignored --><title>frame</title>'
+      );
+    serve({
+      [HOME_URL]: html,
+      [ENTRY_URL]: currentEntryJs,
+      [ASSET('DY5yQU7B.js')]: middlewareChunk,
+      [ASSET('BmFofgsP.js')]: generatorChunk
+    });
+    const tx = await ClientTransaction.create();
+    expect(tx.exportState().animationKey).toBe(
+      '838a540f5c28f5c28f5c0428f5c28f5c290428f5c28f5c290f5c28f5c28f5c00'
+    );
+  });
+
+  test.each([false, true])(
+    'shares one expiry and finishes cache writes (waitUntil throws: %s)',
+    async throws => {
+      // Simulate a shared Cache API that can return expired entries, even across isolate resets.
+      const storage = new Map<string, Response>();
+      const keyOf = (key: string | Request) =>
+        typeof key === 'string' ? key.replace(/\/v1\/\d+\//, '/v1/') : key.url;
+      vi.stubGlobal('caches', {
+        default: {
+          match: async (key: string | Request) => storage.get(keyOf(key))?.clone(),
+          put: async (key: string | Request, value: Response) => {
+            await new Promise(resolve => setTimeout(resolve, 0));
+            storage.set(keyOf(key), value);
+          }
+        }
+      });
+      const waitUntil = throws
+        ? () => {
+            throw new Error('No execution context');
+          }
+        : undefined;
+      const start = 1_793_836_502_000;
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+      const entry = 'entry-client-expiry.js';
+      serve({
+        [HOME_URL]: withEntry(entry),
+        [XWEB_BASE + entry]: 'const s="sign.o-expiry.js";',
+        [ASSET('sign.o-expiry.js')]: signChunkFor(0, [13, 31, 41])
+      });
+
+      await handleXMigration(false, waitUntil);
+      expect(storage.has(HOME_URL)).toBe(true);
+      clock.mockReturnValue(start + 298_000);
+      const first = await getClientTransaction({ waitUntil });
+      expect(first.expires).toBe(start + 300_000);
+      expect([...storage.keys()].some(key => key.includes('/indices/'))).toBe(true);
+      const state = storage.get('https://x-ctid-cache.internal/v1/state');
+      expect(state?.headers.get('cache-control')).toBe('public, max-age=2');
+
+      resetClientTransactionCache();
+      const home = storage.get(HOME_URL)!;
+      storage.delete(HOME_URL); // Only the shared state can supply the original timestamp.
+      clock.mockReturnValue(start + 299_000);
+      const restored = await getClientTransaction({ waitUntil });
+      expect(restored.expires).toBe(first.expires);
+      // The same fixture and indices on main (624ddb93) at start + 299 seconds.
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      expect(
+        await restored.generateTransactionId('POST', '/i/api/graphql/xxxx/SearchTimeline')
+      ).toBe(
+        'gMs3Z85IEzacuAI6U/sDFjnXulweyTTjh+sAH591lrerehg0C1YVi9xSmUA4LlzZEBHjHIa5dGHRJ2rqnkEu47Y9eztpgw'
+      );
+      storage.set(HOME_URL, home);
+      clock.mockReturnValue(start + 300_000);
+      const renewed = await getClientTransaction({ waitUntil });
+      expect(renewed.createdAt).toBe(start + 300_000);
+    }
+  );
 
   test('follows the middleware chunk after the header rename to x-client-transaction-id', async () => {
     // x.com renamed the middleware header to `x-client-transaction-id` in November 2026; the
