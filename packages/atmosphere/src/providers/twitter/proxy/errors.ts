@@ -22,6 +22,12 @@ function firstErrorEntry(json: unknown): Record<string, unknown> | undefined {
   return asRecord(errors[0]);
 }
 
+/** Authentication, suspended/locked account, or rate-limit errors on a failed request. */
+export function isTwitterAccountError(json: unknown): boolean {
+  const code = firstErrorEntry(json)?.code;
+  return code === 32 || code === 64 || code === 88 || code === 89 || code === 215 || code === 326;
+}
+
 function firstErrorMessageIncludes(json: unknown, substr: string): boolean {
   const m = firstErrorEntry(json)?.['message'];
   return typeof m === 'string' && m.includes(substr);

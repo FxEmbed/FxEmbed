@@ -1,15 +1,16 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { twitterFetch } from '../packages/atmosphere/src/providers/twitter/fetch.js';
-import { setTwitterProxyRuntime } from '../packages/atmosphere/src/providers/twitter-runtime.js';
+import * as twitterRuntime from '../packages/atmosphere/src/providers/twitter-runtime.js';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 test.each([false, true])(
   'uses guest authentication when the bundle has no Twitter accounts (cached token: %s)',
   async cached => {
-    setTwitterProxyRuntime({
+    vi.spyOn(twitterRuntime, 'getTwitterProxyRuntime').mockReturnValue({
       initCredentials: async () => {},
       hasBundledEncryptedCredentials: () => true,
       hasDecryptedCredentials: () => false,

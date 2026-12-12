@@ -1,3 +1,4 @@
+import { decodeHTMLAttribute } from 'entities';
 import { chromeDesktopUserAgent } from '../../../../helpers/user-agent.js';
 import { Cubic } from './cubic.js';
 import { isOdd, interpolate, convertRotationToMatrix, floatToHex } from './utils.js';
@@ -16,62 +17,59 @@ function getDefaultCache(): Cache | undefined {
   return globalThis.caches?.default;
 }
 
-function isImmutableAssetUrl(input: RequestInfo): boolean {
-  const url = typeof input === 'string' ? input : input.url;
-  return url.startsWith('https://abs.twimg.com/');
+async function putCachedResponse(
+  cache: Cache,
+  key: RequestInfo,
+  response: Response,
+  waitUntil?: (p: Promise<unknown>) => void
+): Promise<void> {
+  const write = cache.put(key, response).catch(() => {});
+  if (waitUntil) {
+    try {
+      waitUntil(write);
+      return;
+    } catch {
+      // The execution context is unavailable. Finish the write in this request.
+    }
+  }
+  await write;
 }
 
-// Cached fetch helper that uses Cloudflare Worker cache
+type FetchedText = { text: string; createdAt: number };
+
 async function cachedFetch(
-  input: RequestInfo,
+  url: string,
   init?: RequestInit,
   fetchNew = false,
   waitUntil?: (p: Promise<unknown>) => void
-): Promise<Response> {
-  const request = new Request(fetchNew ? input + `?${Math.random()}` : input, init);
-  const cache = getDefaultCache();
+): Promise<FetchedText> {
+  const request = new Request(url, init);
+  const cache = request.method === 'GET' ? getDefaultCache() : undefined;
+  const maxAge = url.startsWith('https://abs.twimg.com/')
+    ? IMMUTABLE_ASSET_CACHE_TTL_SECONDS
+    : HOME_CACHE_TTL_SECONDS;
   if (!fetchNew && cache) {
-    const cachedResponse = await cache.match(request);
-    if (cachedResponse) {
-      return cachedResponse.clone();
-    }
-  }
-  const response = await fetch(request);
-  if (request.method === 'GET' && response.ok && cache) {
-    const clonedResponse = response.clone();
-    const maxAge = isImmutableAssetUrl(input)
-      ? IMMUTABLE_ASSET_CACHE_TTL_SECONDS
-      : HOME_CACHE_TTL_SECONDS;
-    const cacheHeaders = new Headers();
-    cacheHeaders.set('cache-control', `public, max-age=${maxAge}`);
-    const newResponse = new Response(clonedResponse.body, {
-      status: clonedResponse.status,
-      statusText: clonedResponse.statusText,
-      headers: cacheHeaders
-    });
-    const cacheRequest = new Request(input, init);
-    const putPromise = cache.put(cacheRequest, newResponse).catch(() => {});
-    if (waitUntil) {
-      try {
-        waitUntil(putPromise);
-      } catch {
-        // No execution context available; leave write running in background
+    const hit = await cache.match(request);
+    if (hit) {
+      const createdAt = Number(hit.headers.get('x-ctid-created-at') ?? NaN);
+      const age = Date.now() - createdAt;
+      if (age >= 0 && age < maxAge * 1000) {
+        return { text: await hit.text(), createdAt };
       }
-    } else {
-      await putPromise;
     }
   }
-  return response;
-}
-
-function decodeHtmlAttr(val: string): string {
-  if (!val.includes('&')) return val;
-  return val
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
+  const response = await fetch(fetchNew ? new Request(url + `?${Math.random()}`, init) : request);
+  const createdAt = Date.now();
+  if (response.ok && cache) {
+    const cached = new Response(response.clone().body, {
+      headers: {
+        'cache-control': `public, max-age=${maxAge}`,
+        'x-ctid-created-at': String(createdAt)
+      }
+    });
+    await putCachedResponse(cache, request, cached, waitUntil);
+  }
+  return { text: await response.text(), createdAt };
 }
 
 function getHtmlAttr(tagAttrs: string, attrName: string): string | undefined {
@@ -82,11 +80,11 @@ function getHtmlAttr(tagAttrs: string, attrName: string): string | undefined {
   const m = re.exec(tagAttrs);
   if (!m) return undefined;
   const raw = m[1] ?? m[2] ?? m[3] ?? '';
-  return decodeHtmlAttr(raw);
+  return raw.includes('&') ? decodeHTMLAttribute(raw) : raw;
 }
 
 const MIGRATION_REGEX =
-  /(https?:\/\/(?:www\.)?(?:twitter|x)\.com(?:\/x)?\/migrate[/?]tok=[A-Za-z0-9%\-_]+)/;
+  /(https?:\/\/(?:www\.)?(?:twitter|x)\.com(?:\/x)?\/migrate[/?]tok=[A-Za-z0-9%+/=_-]+)/;
 const META_REFRESH_REGEX = /<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh["']?[^>]*>/i;
 const FORM_REGEX = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
 const INPUT_REGEX = /<input\b([^>]*)>/gi;
@@ -98,8 +96,15 @@ export async function handleXMigration(
   fetchNewHomePage = false,
   waitUntil?: (p: Promise<unknown>) => void
 ): Promise<string> {
+  return (await fetchHomePage(fetchNewHomePage, waitUntil)).text;
+}
+
+async function fetchHomePage(
+  fetchNewHomePage: boolean,
+  waitUntil?: (p: Promise<unknown>) => void
+): Promise<FetchedText> {
   const homeUrl = 'https://x.com/home';
-  let resp = await cachedFetch(
+  let page = await cachedFetch(
     homeUrl,
     {
       headers: {
@@ -109,24 +114,21 @@ export async function handleXMigration(
     fetchNewHomePage,
     waitUntil
   );
-  let html = await resp.text();
-
-  const metaRefresh = html.match(META_REFRESH_REGEX);
+  const metaRefresh = page.text.match(META_REFRESH_REGEX);
   let migMatch: RegExpMatchArray | null = metaRefresh
-    ? metaRefresh[0].match(MIGRATION_REGEX)
+    ? decodeHTMLAttribute(metaRefresh[0]).match(MIGRATION_REGEX)
     : null;
   if (!migMatch) {
-    migMatch = html.match(MIGRATION_REGEX);
+    migMatch = page.text.match(MIGRATION_REGEX);
   }
   if (migMatch) {
-    resp = await cachedFetch(migMatch[1], undefined, false, waitUntil);
-    html = await resp.text();
+    page = await cachedFetch(migMatch[1], undefined, false, waitUntil);
   }
 
   let matchedForm: { attrs: string; body: string } | null = null;
   FORM_REGEX.lastIndex = 0;
   let fm: RegExpExecArray | null;
-  while ((fm = FORM_REGEX.exec(html)) !== null) {
+  while ((fm = FORM_REGEX.exec(page.text)) !== null) {
     const attrs = fm[1] ?? '';
     const name = getHtmlAttr(attrs, 'name');
     const action = getHtmlAttr(attrs, 'action');
@@ -153,10 +155,10 @@ export async function handleXMigration(
     }
     if (method === 'GET') {
       const url = actionUrl + '?' + new URLSearchParams(data).toString();
-      resp = await cachedFetch(url, undefined, false, waitUntil);
+      page = await cachedFetch(url, undefined, false, waitUntil);
     } else {
       const body = new URLSearchParams(data).toString();
-      resp = await cachedFetch(
+      page = await cachedFetch(
         actionUrl,
         {
           method: 'POST',
@@ -167,10 +169,9 @@ export async function handleXMigration(
         waitUntil
       );
     }
-    html = await resp.text();
   }
 
-  return html;
+  return page;
 }
 
 const ON_DEMAND_FILE_REGEX = /,(\d+):["']ondemand\.s["']/;
@@ -181,7 +182,7 @@ const GENERATOR_IMPORT_REGEX =
   /import\(`\.\/([A-Za-z0-9_-]+\.js)`\)\.then\(\w+=>\w+\.default\(\)\)/;
 const META_TAG_REGEX = /<meta\b([^>]*)>/gi;
 const ANIM_SVG_REGEX = /<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi;
-const PATH_TAG_REGEX = /<path\b([^>]*)>/gi;
+const SVG_TAG_REGEX = /<!--[\s\S]*?-->|<(\/?)([\w:-]+)\b([^>]*)>/g;
 const ANIM_ID_REGEX = /^loading-x-anim-\d+$/;
 
 /** How long an initialized generator is reused; matches the cachedFetch max-age. */
@@ -189,8 +190,8 @@ const GENERATOR_TTL_MS = HOME_CACHE_TTL_SECONDS * 1000;
 /** After a failed init, best-effort callers skip generation for this long. */
 const GENERATOR_FAILURE_BACKOFF_MS = 60_000;
 
-let cachedGenerator: { tx: ClientTransaction; expires: number } | undefined;
-let lastGeneratorFailure = 0;
+let cachedGenerator: ClientTransaction | undefined;
+let generatorBackoffUntil = 0;
 /** Content-addressed entry URL -> [rowIndex, keyIndices] (immutable per x-web deploy). */
 const entryIndicesCache = new Map<string, [number, number[]]>();
 /** Incremented by resetClientTransactionCache() so tests stay isolated in Cache API. */
@@ -204,23 +205,32 @@ function entryIndicesCacheUrl(entryUrl: string): string {
   return `${CTID_CACHE_ORIGIN}/v1/${cacheEpoch}/indices/${encodeURIComponent(entryUrl)}`;
 }
 
-async function readCachedState(): Promise<{ keyBytes: number[]; animationKey: string } | null> {
+async function readCachedState(): Promise<ClientTransaction | null> {
   const cache = getDefaultCache();
   if (!cache) return null;
   try {
     const res = await cache.match(stateCacheUrl());
     if (!res) return null;
-    const parsed = (await res.json()) as { keyBytes?: unknown; animationKey?: unknown };
+    const state = (await res.json()) as Partial<{
+      createdAt: number;
+      keyBytes: number[];
+      animationKey: string;
+    }>;
+    const now = Date.now();
     if (
-      Array.isArray(parsed?.keyBytes) &&
-      parsed.keyBytes.length > 0 &&
-      typeof parsed?.animationKey === 'string' &&
-      parsed.animationKey.length > 0
+      typeof state?.createdAt === 'number' &&
+      state.createdAt <= now &&
+      state.createdAt + GENERATOR_TTL_MS > now &&
+      Array.isArray(state.keyBytes) &&
+      state.keyBytes.length > 0 &&
+      typeof state.animationKey === 'string' &&
+      state.animationKey.length > 0
     ) {
-      return {
-        keyBytes: parsed.keyBytes as number[],
-        animationKey: parsed.animationKey
-      };
+      return ClientTransaction.fromPrecomputed(
+        new Uint8Array(state.keyBytes),
+        state.animationKey,
+        state.createdAt
+      );
     }
   } catch {
     /* ignore cache read errors */
@@ -228,34 +238,26 @@ async function readCachedState(): Promise<{ keyBytes: number[]; animationKey: st
   return null;
 }
 
-function writeCachedState(
-  state: { keyBytes: Uint8Array; animationKey: string },
+async function writeCachedState(
+  tx: ClientTransaction,
   waitUntil?: (p: Promise<unknown>) => void
-): void {
+): Promise<void> {
   const cache = getDefaultCache();
-  if (!cache) return;
+  const maxAge = Math.floor((tx.expires - Date.now()) / 1000);
+  if (!cache || maxAge <= 0) return;
+  const { keyBytes, animationKey } = tx.exportState();
   const payload = JSON.stringify({
-    keyBytes: Array.from(state.keyBytes),
-    animationKey: state.animationKey
+    createdAt: tx.createdAt,
+    keyBytes: Array.from(keyBytes),
+    animationKey
   });
-  const putPromise = cache
-    .put(
-      stateCacheUrl(),
-      new Response(payload, {
-        headers: {
-          'content-type': 'application/json',
-          'cache-control': `public, max-age=${HOME_CACHE_TTL_SECONDS}`
-        }
-      })
-    )
-    .catch(() => {});
-  if (waitUntil) {
-    try {
-      waitUntil(putPromise);
-    } catch {
-      /* ignore */
+  const response = new Response(payload, {
+    headers: {
+      'content-type': 'application/json',
+      'cache-control': `public, max-age=${maxAge}`
     }
-  }
+  });
+  await putCachedResponse(cache, stateCacheUrl(), response, waitUntil);
 }
 
 async function readCachedEntryIndices(entryUrl: string): Promise<[number, number[]] | null> {
@@ -283,32 +285,21 @@ async function readCachedEntryIndices(entryUrl: string): Promise<[number, number
   return null;
 }
 
-function writeCachedEntryIndices(
+async function writeCachedEntryIndices(
   entryUrl: string,
   indices: [number, number[]],
   waitUntil?: (p: Promise<unknown>) => void
-): void {
+): Promise<void> {
   entryIndicesCache.set(entryUrl, indices);
   const cache = getDefaultCache();
   if (!cache) return;
-  const putPromise = cache
-    .put(
-      entryIndicesCacheUrl(entryUrl),
-      new Response(JSON.stringify(indices), {
-        headers: {
-          'content-type': 'application/json',
-          'cache-control': `public, max-age=${IMMUTABLE_ASSET_CACHE_TTL_SECONDS}`
-        }
-      })
-    )
-    .catch(() => {});
-  if (waitUntil) {
-    try {
-      waitUntil(putPromise);
-    } catch {
-      /* ignore */
+  const response = new Response(JSON.stringify(indices), {
+    headers: {
+      'content-type': 'application/json',
+      'cache-control': `public, max-age=${IMMUTABLE_ASSET_CACHE_TTL_SECONDS}`
     }
-  }
+  });
+  await putCachedResponse(cache, entryIndicesCacheUrl(entryUrl), response, waitUntil);
 }
 
 /**
@@ -330,33 +321,31 @@ export async function getClientTransaction(
 ): Promise<ClientTransaction> {
   const { refresh = false, ignoreBackoff = false, waitUntil } = options;
   const now = Date.now();
-  if (!refresh && cachedGenerator && cachedGenerator.expires > now) {
-    return cachedGenerator.tx;
-  }
-  if (!refresh && !ignoreBackoff && now - lastGeneratorFailure < GENERATOR_FAILURE_BACKOFF_MS) {
+  if (!refresh && !ignoreBackoff && now < generatorBackoffUntil) {
     throw new Error('Skipping transaction id generation after a recent failure');
   }
   if (!refresh) {
-    const cachedState = await readCachedState();
-    if (cachedState) {
-      const tx = ClientTransaction.fromPrecomputed(
-        new Uint8Array(cachedState.keyBytes),
-        cachedState.animationKey
-      );
-      cachedGenerator = { tx, expires: Date.now() + GENERATOR_TTL_MS };
-      lastGeneratorFailure = 0;
-      return tx;
+    if (cachedGenerator && cachedGenerator.expires > now) return cachedGenerator;
+    const cached = await readCachedState();
+    if (cached) {
+      cachedGenerator = cached;
+      return cached;
     }
   }
   try {
-    const tx = await ClientTransaction.create(refresh, waitUntil);
-    cachedGenerator = { tx, expires: Date.now() + GENERATOR_TTL_MS };
-    lastGeneratorFailure = 0;
-    writeCachedState(tx.exportState(), waitUntil);
+    let tx = await ClientTransaction.create(refresh, waitUntil);
+    // A nearly expired cached page may age out while its scripts are being fetched.
+    if (!refresh && tx.expires <= Date.now()) {
+      tx = await ClientTransaction.create(true, waitUntil);
+    }
+    if (tx.expires <= Date.now()) throw new Error('Transaction home page expired during init');
+    cachedGenerator = tx;
+    generatorBackoffUntil = 0;
+    await writeCachedState(tx, waitUntil);
     return tx;
   } catch (e) {
     cachedGenerator = undefined;
-    lastGeneratorFailure = Date.now();
+    generatorBackoffUntil = Date.now() + GENERATOR_FAILURE_BACKOFF_MS;
     throw e;
   }
 }
@@ -364,7 +353,7 @@ export async function getClientTransaction(
 /** Test hook: forget the memoized generator and failure backoff. */
 export function resetClientTransactionCache(): void {
   cachedGenerator = undefined;
-  lastGeneratorFailure = 0;
+  generatorBackoffUntil = 0;
   entryIndicesCache.clear();
   cacheEpoch++;
 }
@@ -378,11 +367,20 @@ export class ClientTransaction {
   static ADDITIONAL_RANDOM_NUMBER = 3;
   static DEFAULT_KEYWORD = 'obfiowerehiring';
 
-  private constructor() {}
+  // The home page, shared state and isolate memo all expire at the same instant.
+  private constructor(readonly createdAt: number) {}
+
+  get expires(): number {
+    return this.createdAt + GENERATOR_TTL_MS;
+  }
 
   /** Construct a lightweight generator directly from cached keyBytes + animationKey. */
-  static fromPrecomputed(keyBytes: Uint8Array, animationKey: string): ClientTransaction {
-    const tx = new ClientTransaction();
+  static fromPrecomputed(
+    keyBytes: Uint8Array,
+    animationKey: string,
+    createdAt = Date.now()
+  ): ClientTransaction {
+    const tx = new ClientTransaction(createdAt);
     tx.keyBytes = keyBytes;
     tx.animationKey = animationKey;
     return tx;
@@ -399,8 +397,8 @@ export class ClientTransaction {
     if (fetchNewHomePage) {
       console.log(`Let's try fetching the home page again`);
     }
-    const html = await handleXMigration(fetchNewHomePage, waitUntil);
-    const tx = new ClientTransaction();
+    const { text: html, createdAt } = await fetchHomePage(fetchNewHomePage, waitUntil);
+    const tx = new ClientTransaction(createdAt);
     await tx.init(html, waitUntil);
     return tx;
   }
@@ -454,10 +452,10 @@ export class ClientTransaction {
       console.log(`Indices: ${[cached[0], ...cached[1]]}`);
       return cached;
     }
-    const text = await (await cachedFetch(url, undefined, false, waitUntil)).text();
+    const { text } = await cachedFetch(url, undefined, false, waitUntil);
     const indices = this.parseKeyByteIndices(text);
     if (!indices) throw new Error("Couldn't get KEY_BYTE indices");
-    writeCachedEntryIndices(url, indices, waitUntil);
+    await writeCachedEntryIndices(url, indices, waitUntil);
     return indices;
   }
 
@@ -491,7 +489,7 @@ export class ClientTransaction {
       return cached;
     }
 
-    const entryJs = await (await cachedFetch(entryUrl, undefined, false, waitUntil)).text();
+    const { text: entryJs } = await cachedFetch(entryUrl, undefined, false, waitUntil);
     const assetBase = entryUrl.slice(0, entryUrl.lastIndexOf('/') + 1);
     const fetchText = async (name: string) =>
       (
@@ -501,7 +499,7 @@ export class ClientTransaction {
           false,
           waitUntil
         )
-      ).text();
+      ).text;
 
     // Layout A (older): sign.o-*.js referenced from the entry or the sentry-filter chunk.
     let signName = entryJs.match(/sign\.o-[A-Za-z0-9_-]+\.js/)?.[0];
@@ -515,7 +513,7 @@ export class ClientTransaction {
     if (signName) {
       const parsed = this.parseKeyByteIndices(await fetchText(signName));
       if (parsed) {
-        writeCachedEntryIndices(entryUrl, parsed, waitUntil);
+        await writeCachedEntryIndices(entryUrl, parsed, waitUntil);
         return parsed;
       }
     }
@@ -533,7 +531,7 @@ export class ClientTransaction {
       if (!chunk) continue;
       const parsed = this.parseKeyByteIndices(await fetchText(chunk));
       if (parsed) {
-        writeCachedEntryIndices(entryUrl, parsed, waitUntil);
+        await writeCachedEntryIndices(entryUrl, parsed, waitUntil);
         return parsed;
       }
     }
@@ -593,17 +591,26 @@ export class ClientTransaction {
       throw new Error("Couldn't find path 'd' attribute");
     }
 
-    // Extract the 2nd <path> element's `d` attribute inside the frame's first <g>.
-    PATH_TAG_REGEX.lastIndex = 0;
-    let pathIdx = 0;
+    // Count direct element children of the first top-level <g>, including non-paths.
+    let depth = 0;
+    let inGroup = false;
+    let childIndex = 0;
     let d: string | undefined;
-    let pm: RegExpExecArray | null;
-    while ((pm = PATH_TAG_REGEX.exec(targetBody)) !== null) {
-      if (pathIdx === 1) {
-        d = getHtmlAttr(pm[1] ?? '', 'd');
+    for (const [, closing, name, attrs] of targetBody.matchAll(SVG_TAG_REGEX)) {
+      if (!name) continue; // comment
+      if (closing) {
+        depth--;
+        if (inGroup && depth === 0) break;
+        continue;
+      }
+      if (depth === 0 && name === 'g') {
+        if (attrs.endsWith('/')) break;
+        inGroup = true;
+      } else if (inGroup && depth === 1 && ++childIndex === 2) {
+        if (name === 'path') d = getHtmlAttr(attrs, 'd');
         break;
       }
-      pathIdx++;
+      if (!attrs.endsWith('/')) depth++;
     }
 
     if (!d) {

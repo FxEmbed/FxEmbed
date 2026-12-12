@@ -6,6 +6,7 @@ import { requiresTransactionId } from './allowlist.js';
 import {
   classifyAPIErrors,
   isSearchTimelineClientErrorResponse,
+  isTwitterAccountError,
   jsonError,
   jsonHasTruthyErrorsProperty,
   twitterResponseLooksEmpty
@@ -20,6 +21,11 @@ const ERROR_COOLDOWN_MS = 60_000;
 
 /** Isolate-local cooldowns keyed by `${username}:${endpointBucket}` -> expiresAtMs. */
 const accountCooldowns = new Map<string, number>();
+
+/** Test hook for the isolate-local account queue. */
+export function resetTwitterAccountCooldowns(): void {
+  accountCooldowns.clear();
+}
 
 export type ProxyTwitterOptions = {
   waitUntil?: (p: Promise<unknown>) => void;
@@ -47,7 +53,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
-/** Extract the outermost `{...}` JSON object in O(1) without regex backtracking. */
+/** Extract the outermost `{...}` JSON object in linear time without regex backtracking. */
 function extractJsonObject(rawBody: string): string {
   const len = rawBody.length;
   if (len >= 2 && rawBody.charCodeAt(0) === 123 && rawBody.charCodeAt(len - 1) === 125) {
@@ -90,16 +96,19 @@ function buildAccountQueue(bucket: string): TwitterCredentials[] | null {
   if (all.length <= 1) return all;
   const now = Date.now();
   const healthy: TwitterCredentials[] = [];
-  const cooledDown: TwitterCredentials[] = [];
+  const cooledDown: { account: TwitterCredentials; expires: number }[] = [];
   for (const acc of all) {
     const exp = accountCooldowns.get(`${acc.username}:${bucket}`) ?? 0;
     if (exp > now) {
-      cooledDown.push(acc);
+      cooledDown.push({ account: acc, expires: exp });
     } else {
       healthy.push(acc);
     }
   }
-  return healthy.length > 0 ? [...healthy, ...cooledDown] : cooledDown;
+  if (cooledDown.length === 0) return all;
+  // Keep the shuffle for healthy accounts and try the earliest reset first on fallback.
+  cooledDown.sort((a, b) => a.expires - b.expires);
+  return healthy.concat(cooledDown.map(({ account }) => account));
 }
 
 /**
@@ -232,7 +241,8 @@ export async function proxyTwitterJson(
 
       const rateLimitRemaining = response.headers.get('x-rate-limit-remaining');
       const rateLimitReset = response.headers.get('x-rate-limit-reset');
-      if (rateLimitRemaining === '0' || response.status === 429) {
+      const rateLimited = rateLimitRemaining === '0' || response.status === 429;
+      if (rateLimited) {
         const now = Date.now();
         const resetMs = rateLimitReset ? Number(rateLimitReset) * 1000 : 0;
         const expiresAt =
@@ -240,6 +250,8 @@ export async function proxyTwitterJson(
             ? Math.min(resetMs, now + MAX_RATE_LIMIT_COOLDOWN_MS)
             : now + ERROR_COOLDOWN_MS;
         setAccountCooldown(username, endpointBucket, expiresAt);
+      } else if (response.status === 401 || response.status === 403) {
+        setAccountCooldown(username, endpointBucket, Date.now() + ERROR_COOLDOWN_MS);
       }
 
       try {
@@ -253,10 +265,9 @@ export async function proxyTwitterJson(
           if (outcome.action === 'respond') {
             return { ok: false, response: outcome.response };
           }
-          if (outcome.action === 'ignore') {
-            errors = false;
-          } else {
-            errors = true;
+          errors = outcome.action === 'retry';
+          if (errors && !rateLimited && isTwitterAccountError(json)) {
+            setAccountCooldown(username, endpointBucket, Date.now() + ERROR_COOLDOWN_MS);
           }
         }
 
@@ -302,9 +313,7 @@ export async function proxyTwitterJson(
         errors = true;
       }
 
-      if (errors) {
-        setAccountCooldown(username, endpointBucket, Date.now() + ERROR_COOLDOWN_MS);
-      } else if (keepRawBody) {
+      if (!errors && keepRawBody) {
         rawText = rawBody;
       }
     }

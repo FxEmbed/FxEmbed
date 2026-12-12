@@ -1396,31 +1396,16 @@ const buildConversationReplies = async (
   host: TwitterBuildHost,
   language?: string
 ): Promise<Pick<SocialConversation, 'replies' | 'cursor'>> => {
-  const replies: APITwitterStatus[] = [];
-  await Promise.all(
+  // Promise.all preserves the timeline order even when an article needs another fetch.
+  const built = await Promise.all(
     bucket.replyStatuses.map(async s => {
+      const status = await buildAPITwitterStatus(host, s, language, null, false, false);
+      if (!status || isTombstone(status) || 'status' in status) return null;
       const tweetId = s.rest_id ?? s.legacy?.id_str ?? '';
-      let builtStatus = (await buildAPITwitterStatus(
-        host,
-        s,
-        language,
-        null,
-        false,
-        false
-      )) as APITwitterStatus;
-      if (builtStatus) {
-        builtStatus = await enrichArticleWithFullContent(
-          host,
-          builtStatus,
-          tweetId,
-          language,
-          false,
-          false
-        );
-        replies.push(builtStatus);
-      }
+      return enrichArticleWithFullContent(host, status, tweetId, language, false, false);
     })
   );
+  const replies = built.filter(reply => reply !== null);
 
   /* Expose the bottom cursor for reply pagination */
   const bottomCursor = bucket.cursors.find(
