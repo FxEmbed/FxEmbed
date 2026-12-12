@@ -470,13 +470,21 @@ export const fetchProfilesDetailedBatched = async (
   if (!actors.length) return out;
   const unique = [...new Set(actors)];
 
+  const chunks: string[][] = [];
   for (let i = 0; i < unique.length; i += GET_PROFILES_MAX_ACTORS) {
-    const chunk = unique.slice(i, i + GET_PROFILES_MAX_ACTORS);
-    const j = await executeBlueskyGetJson<{ profiles?: BlueskyProfileViewDetailed[] }>(
-      'app.bsky.actor.getProfiles',
-      { actors: chunk },
-      opts
-    );
+    chunks.push(unique.slice(i, i + GET_PROFILES_MAX_ACTORS));
+  }
+
+  const responses = await Promise.all(
+    chunks.map(chunk =>
+      executeBlueskyGetJson<{ profiles?: BlueskyProfileViewDetailed[] }>(
+        'app.bsky.actor.getProfiles',
+        { actors: chunk },
+        opts
+      )
+    )
+  );
+  for (const j of responses) {
     for (const p of j?.profiles ?? []) {
       if (p?.did) out.set(p.did, p);
     }

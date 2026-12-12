@@ -269,11 +269,11 @@ export const constructBlueskyThread = async (
     fetchOpts
   )) as APIBlueskyStatus;
   const consumedPosts = (await Promise.all(
-    bucket.map(item =>
-      isTombstone(item)
-        ? Promise.resolve(item)
-        : buildAPIBlueskyPost(host, item, language, 0, fetchOpts)
-    )
+    bucket.map(item => {
+      if (item === thread.post) return Promise.resolve(consumedPost);
+      if (isTombstone(item)) return Promise.resolve(item);
+      return buildAPIBlueskyPost(host, item, language, 0, fetchOpts);
+    })
   )) as (APIBlueskyStatus | APIStatusTombstone)[];
 
   return {
@@ -397,14 +397,16 @@ export const constructBlueskyConversation = async (
     0,
     convoFetchOpts
   )) as APIBlueskyStatus;
-  const threadApi = (await Promise.all(
-    threadPosts.map(p =>
-      isTombstone(p) ? Promise.resolve(p) : buildAPIBlueskyPost(host, p, lang, 0, convoFetchOpts)
-    )
-  )) as (APIBlueskyStatus | APIStatusTombstone)[];
-  const repliesApi = (await Promise.all(
-    pageSlice.map(p => buildAPIBlueskyPost(host, p, lang, 0, convoFetchOpts))
-  )) as APIBlueskyStatus[];
+  const [threadApi, repliesApi] = (await Promise.all([
+    Promise.all(
+      threadPosts.map(p => {
+        if (p === statusPost) return Promise.resolve(consumedStatus);
+        if (isTombstone(p)) return Promise.resolve(p);
+        return buildAPIBlueskyPost(host, p, lang, 0, convoFetchOpts);
+      })
+    ),
+    Promise.all(pageSlice.map(p => buildAPIBlueskyPost(host, p, lang, 0, convoFetchOpts)))
+  ])) as [(APIBlueskyStatus | APIStatusTombstone)[], APIBlueskyStatus[]];
 
   const canonicalUri = statusPost.uri ?? focalUri;
   const nextSkip = skip + pageSlice.length;

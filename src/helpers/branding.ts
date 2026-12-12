@@ -20,37 +20,47 @@ export type Branding = {
   activityIcons?: ActivityIcon | ActivityIcon[];
 };
 
+const ZONES = branding.zones as Branding[];
+const DEFAULT_BRANDING = ZONES.find(zone => zone.default) ?? ZONES[0];
+const DOMAIN_TO_BRANDING = new Map<string, Branding>();
+for (const zone of ZONES) {
+  for (const domain of zone.domains) {
+    if (!DOMAIN_TO_BRANDING.has(domain)) {
+      DOMAIN_TO_BRANDING.set(domain, zone);
+    }
+  }
+}
+
 export const getBranding = (c: Context | Request): Branding => {
-  const zones = branding.zones as Branding[];
-  const defaultBranding = zones.find(zone => zone.default) ?? zones[0];
   try {
     const url = new URL(c instanceof Request ? c.url : c.req.url);
     // get domain name, without subdomains
     const domain = url.hostname.split('.').slice(-2).join('.');
-    const branding = zones.find(zone => zone.domains.includes(domain)) ?? defaultBranding;
-    const fallbackIcon =
-      (branding.activityIcons as ActivityIcon)?.default ??
-      (branding.activityIcons as ActivityIcon[])?.[0]?.default ??
-      '';
+    const baseBranding = DOMAIN_TO_BRANDING.get(domain) ?? DEFAULT_BRANDING;
 
     if (experimentCheck(Experiment.ENABLE_CUSTOM_BRANDING)) {
-      if (url.searchParams.get('brandingName')) {
-        branding.name = url.searchParams.get('brandingName') ?? branding.name;
-      }
-      if (url.searchParams.get('brandingIcon')) {
-        branding.activityIcons = {
-          default: decodeURIComponent(url.searchParams.get('brandingIcon') ?? fallbackIcon)
-        };
-      }
-      if (url.searchParams.get('brandingRedirectUrl')) {
-        branding.redirect = decodeURIComponent(
-          url.searchParams.get('brandingRedirectUrl') ?? branding.redirect
-        );
+      const customName = url.searchParams.get('brandingName');
+      const customIcon = url.searchParams.get('brandingIcon');
+      const customRedirect = url.searchParams.get('brandingRedirectUrl');
+      if (customName || customIcon || customRedirect) {
+        const result: Branding = { ...baseBranding };
+        if (customName) {
+          result.name = customName;
+        }
+        if (customIcon) {
+          result.activityIcons = {
+            default: decodeURIComponent(customIcon)
+          };
+        }
+        if (customRedirect) {
+          result.redirect = decodeURIComponent(customRedirect);
+        }
+        return result;
       }
     }
 
-    return branding;
+    return baseBranding;
   } catch (_e) {
-    return defaultBranding;
+    return DEFAULT_BRANDING;
   }
 };

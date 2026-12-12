@@ -1538,35 +1538,46 @@ export const constructTwitterConversation = async (
     code: 200
   };
 
-  const conversationThreadResults = await Promise.all(
-    threadPieces.map(async piece => {
-      if (isTombstone(piece)) {
-        return piece;
-      }
-      const s = piece as GraphQLTwitterStatus;
-      const tweetId = s.rest_id ?? s.legacy?.id_str ?? '';
-      if (tweetId === id) {
-        return status;
-      }
-      const built = await buildAPITwitterStatus(host, s, language, author, false, false, 'thread');
-      if (isTombstone(built)) {
-        return built;
-      }
-      if ((built as FetchResults)?.status || built === null) {
-        return null;
-      }
-      let builtStatus = built as APITwitterStatus;
-      builtStatus = await enrichArticleWithFullContent(
-        host,
-        builtStatus,
-        tweetId,
-        language,
-        false,
-        false
-      );
-      return builtStatus;
-    })
-  );
+  const [conversationThreadResults, page] = await Promise.all([
+    Promise.all(
+      threadPieces.map(async piece => {
+        if (isTombstone(piece)) {
+          return piece;
+        }
+        const s = piece as GraphQLTwitterStatus;
+        const tweetId = s.rest_id ?? s.legacy?.id_str ?? '';
+        if (tweetId === id) {
+          return status;
+        }
+        const built = await buildAPITwitterStatus(
+          host,
+          s,
+          language,
+          author,
+          false,
+          false,
+          'thread'
+        );
+        if (isTombstone(built)) {
+          return built;
+        }
+        if ((built as FetchResults)?.status || built === null) {
+          return null;
+        }
+        let builtStatus = built as APITwitterStatus;
+        builtStatus = await enrichArticleWithFullContent(
+          host,
+          builtStatus,
+          tweetId,
+          language,
+          false,
+          false
+        );
+        return builtStatus;
+      })
+    ),
+    buildConversationReplies(bucket, host, language)
+  ]);
 
   for (const entry of conversationThreadResults) {
     if (entry !== null) {
@@ -1574,7 +1585,6 @@ export const constructTwitterConversation = async (
     }
   }
 
-  const page = await buildConversationReplies(bucket, host, language);
   socialConversation.replies = page.replies;
   socialConversation.cursor = page.cursor;
 
