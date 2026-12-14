@@ -62,6 +62,29 @@ test('classifyAPIErrors does not retry an unknown SearchTimeline cursor', () => 
   });
 });
 
+const temporarySuspension = {
+  errors: [
+    {
+      code: 64,
+      message: 'Your account is suspended and is not permitted to access this feature.'
+    }
+  ]
+};
+
+test('classifyAPIErrors rotates a temporary suspension without a Discord alert', () => {
+  expect(classifyAPIErrors(temporarySuspension, JSON.stringify(temporarySuspension), 200)).toEqual({
+    action: 'retry',
+    alert: false
+  });
+});
+
+test('classifyAPIErrors still alerts on other account errors', () => {
+  const expiredToken = { errors: [{ code: 89, message: 'Invalid or expired token.' }] };
+  expect(classifyAPIErrors(expiredToken, JSON.stringify(expiredToken), 200)).toEqual({
+    action: 'retry'
+  });
+});
+
 test('classifyAPIErrors retries DeadlineExceeded when response has no payload', () => {
   expect(
     classifyAPIErrors(

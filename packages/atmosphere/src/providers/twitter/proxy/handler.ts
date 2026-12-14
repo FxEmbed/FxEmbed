@@ -183,6 +183,8 @@ export async function proxyTwitterJson(
   let response!: Response;
   let json: unknown;
   let errors: boolean;
+  /** Set only for retries that should page Discord. Empty-body retries stay quiet. */
+  let alertDiscord: boolean;
   let rawText: string | undefined;
   let attempts = 0;
   const transactionIdRequired = requiresTransactionId(apiUrl);
@@ -207,6 +209,7 @@ export async function proxyTwitterJson(
 
   do {
     errors = false;
+    alertDiscord = false;
     rawText = undefined;
 
     const account = nextAccount();
@@ -287,12 +290,13 @@ export async function proxyTwitterJson(
             return { ok: false, response: outcome.response };
           }
           errors = outcome.action === 'retry';
+          alertDiscord = outcome.action === 'retry' && outcome.alert !== false;
           if (errors && !rateLimited && isTwitterAccountError(json)) {
             setAccountCooldown(username, endpointBucket, Date.now() + ERROR_COOLDOWN_MS);
           }
         }
 
-        if (env.EXCEPTION_DISCORD_WEBHOOK && errors) {
+        if (env.EXCEPTION_DISCORD_WEBHOOK && alertDiscord) {
           const alertPromise = sendDiscordAlert(
             env,
             username,

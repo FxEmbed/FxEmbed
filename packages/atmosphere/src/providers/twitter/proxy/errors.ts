@@ -75,13 +75,22 @@ export function jsonError(message: string, status: number): Response {
 }
 
 export type ClassifyOutcome =
-  { action: 'respond'; response: Response } | { action: 'ignore' } | { action: 'retry' };
+  | { action: 'respond'; response: Response }
+  | { action: 'ignore' }
+  /** `alert: false` still rotates to the next account, but does not page Discord. */
+  | { action: 'retry'; alert?: false };
 
 type RuleContext = { json: unknown; body: string; httpStatus: number };
 
 type ErrorRule =
   | { match: (ctx: RuleContext) => boolean; log: string; disposition: 'ignore' }
-  | { match: (ctx: RuleContext) => boolean; log: string; disposition: 'retry' }
+  | {
+      match: (ctx: RuleContext) => boolean;
+      log: string;
+      disposition: 'retry';
+      /** When false, rotate accounts without sending the exception Discord webhook. */
+      alert?: boolean;
+    }
   | {
       match: (ctx: RuleContext) => boolean;
       log: string;
@@ -223,10 +232,16 @@ const ERROR_RULES: ErrorRule[] = [
     log: 'SearchTimeline unknown request cursor (expected client error)'
   },
   {
-    match: ({ json }) => firstErrorEntry(json)?.code === 64 && firstErrorMessageIncludes(json, 'Your account is suspended and is not permitted to access this feature.'),
-    disposition: 'ignore',
-    log: 'ignore temp suspended warnings'
-  },
+    match: ({ json }) =>
+      firstErrorEntry(json)?.code === 64 &&
+      firstErrorMessageIncludes(
+        json,
+        'Your account is suspended and is not permitted to access this feature.'
+      ),
+    disposition: 'retry',
+    alert: false,
+    log: 'Temporary account suspension; trying the next account'
+  }
 ];
 
 export { isSearchTimelineClientErrorResponse };
@@ -274,7 +289,7 @@ export function classifyAPIErrors(
         };
       }
       if (rule.disposition === 'retry') {
-        return { action: 'retry' };
+        return rule.alert === false ? { action: 'retry', alert: false } : { action: 'retry' };
       }
       return { action: 'ignore' };
     }

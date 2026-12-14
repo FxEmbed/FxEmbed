@@ -228,6 +228,60 @@ describe('proxy x-client-transaction-id', () => {
     }
   );
 
+  test('rotates past a temporary suspension without alerting Discord', async () => {
+    const webhook = 'https://discord.test/api/webhooks/temp-suspend';
+    // `data` is present, so this must rotate because of the error rule rather than the
+    // empty-body fallback, and the suspended account stays cooled down afterward.
+    const order = serveAccountQueue(
+      Response.json({
+        data: {},
+        errors: [
+          {
+            code: 64,
+            message: 'Your account is suspended and is not permitted to access this feature.'
+          }
+        ]
+      }),
+      Response.json({ data: { ok: true } })
+    );
+
+    const response = await proxyTwitterRequest(new Request(`https://proxy.invalid${TWEET_PATH}`), {
+      EXCEPTION_DISCORD_WEBHOOK: webhook
+    });
+    await proxy(TWEET_PATH);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: { ok: true } });
+    expect(order).toEqual(['first', 'second', 'second']);
+    const webhookCalls = vi.mocked(fetch).mock.calls.filter(call => {
+      const input = call[0];
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith(webhook);
+    });
+    expect(webhookCalls).toHaveLength(0);
+  });
+
+  test('still alerts Discord when rotating for other account errors', async () => {
+    const webhook = 'https://discord.test/api/webhooks/account-error';
+    const order = serveAccountQueue(
+      Response.json({ errors: [{ code: 89, message: 'Invalid or expired token.' }] }),
+      Response.json({ data: { ok: true } })
+    );
+
+    const response = await proxyTwitterRequest(new Request(`https://proxy.invalid${TWEET_PATH}`), {
+      EXCEPTION_DISCORD_WEBHOOK: webhook
+    });
+
+    expect(response.status).toBe(200);
+    expect(order).toEqual(['first', 'second']);
+    const webhookCalls = vi.mocked(fetch).mock.calls.filter(call => {
+      const input = call[0];
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith(webhook);
+    });
+    expect(webhookCalls).toHaveLength(1);
+  });
+
   test.each([
     [401, 0],
     [403, 0],
