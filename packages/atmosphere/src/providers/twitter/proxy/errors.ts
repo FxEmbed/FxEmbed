@@ -224,7 +224,7 @@ const ERROR_RULES: ErrorRule[] = [
   },
   {
     match: ({ json }) => firstErrorEntry(json)?.code === 64 && firstErrorMessageIncludes(json, 'Your account is suspended and is not permitted to access this feature.'),
-    disposition: 'retry',
+    disposition: 'ignore',
     log: 'ignore temp suspended warnings'
   },
 ];
