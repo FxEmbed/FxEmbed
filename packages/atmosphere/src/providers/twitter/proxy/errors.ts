@@ -221,7 +221,12 @@ const ERROR_RULES: ErrorRule[] = [
     match: ({ json }) => parseSearchTimelineClientError(json) === 'unknown_cursor',
     disposition: 'ignore',
     log: 'SearchTimeline unknown request cursor (expected client error)'
-  }
+  },
+  {
+    match: ({ json }) => firstErrorEntry(json)?.code === 64 && firstErrorMessageIncludes(json, 'Your account is suspended and is not permitted to access this feature.'),
+    disposition: 'ignore',
+    log: 'ignore temp suspended warnings'
+  },
 ];
 
 export { isSearchTimelineClientErrorResponse };
