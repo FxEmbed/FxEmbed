@@ -210,7 +210,7 @@ export const twitterFetch = async (
               CREDENTIAL_KEY: host.credentialKey,
               EXCEPTION_DISCORD_WEBHOOK: host.exceptionWebhookUrl
             },
-            { waitUntil: host.waitUntil }
+            { waitUntil: host.waitUntil, isStatusEmbed: host.isStatusEmbed }
           )
         );
         const performanceEnd = performance.now();
@@ -304,7 +304,8 @@ export const twitterFetch = async (
     }
 
     const remainingRateLimit = parseInt(responseHeaders?.get('x-rate-limit-remaining') || '0');
-    console.log(`Remaining rate limit: ${remainingRateLimit} requests`);
+    const rateLimit = parseInt(responseHeaders?.get('x-rate-limit-limit') || '0');
+    console.log(`Remaining rate limit: ${remainingRateLimit} / ${rateLimit}`);
     if (!useElongator && remainingRateLimit < 10) {
       console.log(`Purging token on this edge due to low rate limit remaining`);
       try {

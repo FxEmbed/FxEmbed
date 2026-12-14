@@ -10,6 +10,8 @@ export type TwitterPolyglotLikeTranslation = {
  * Per-request dependencies for Twitter: i18n, optional AI/polyglot, CF bindings, request metadata.
  */
 export type TwitterBuildHost = {
+  /** Opt in only for post and activity embeds. API routes can share the same request handlers. */
+  isStatusEmbed?: boolean;
   credentialKey?: string;
   aiEnabled?: boolean;
   t: (key: string, options?: { lng?: string; [k: string]: unknown }) => string;

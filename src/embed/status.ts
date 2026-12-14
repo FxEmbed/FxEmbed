@@ -184,7 +184,7 @@ export const handleStatus = async (
     thread = await constructTwitterThread(
       statusId,
       fetchWithThreads,
-      twitterBuildHostFromContext(c),
+      { ...twitterBuildHostFromContext(c), isStatusEmbed: !flags.api },
       fetchLanguage,
       flags?.api ?? false
     );
