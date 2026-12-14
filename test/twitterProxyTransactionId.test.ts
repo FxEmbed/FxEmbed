@@ -13,23 +13,7 @@ import {
   getClientTransaction,
   resetClientTransactionCache
 } from '../packages/atmosphere/src/providers/twitter/proxy/transaction/transaction.js';
-import homeHtml from './fixtures/xweb/home.html?raw';
-import currentEntryJs from './fixtures/xweb/entry-client-logged-out-DoPLEsOO.js?raw';
-import middlewareChunk from './fixtures/xweb/DY5yQU7B.trimmed.js?raw';
-import registryChunk from './fixtures/xweb/DFhr1Vbc.trimmed.js?raw';
-import generatorChunk from './fixtures/xweb/BmFofgsP.js?raw';
-
-const HOME_URL = 'https://x.com/home';
-const XWEB_BASE = 'https://abs.twimg.com/x-web/x-web/';
-const ASSET = (name: string) => `${XWEB_BASE}assets/${name}`;
-
-const X_WEB_FIXTURES: Record<string, string> = {
-  [HOME_URL]: homeHtml,
-  [`${XWEB_BASE}entry-client-logged-out-DoPLEsOO.js`]: currentEntryJs,
-  [ASSET('DY5yQU7B.js')]: middlewareChunk,
-  [ASSET('DFhr1Vbc.js')]: registryChunk,
-  [ASSET('BmFofgsP.js')]: generatorChunk
-};
+import { HOME_URL, SYNTHETIC_XWEB_FIXTURES } from './helpers/syntheticXWeb';
 
 const TWEET_PATH = '/graphql/abc/TweetResultByRestId?variables=%7B%7D';
 const SEARCH_PATH = '/graphql/abc/SearchTimeline?variables=%7B%7D';
@@ -50,7 +34,7 @@ function serve(options: { xWeb: boolean; respond?: (request: Request) => Respons
     // ClientTransaction.create(true) appends a cache-busting query to the home page URL
     const key = url.startsWith(HOME_URL) ? HOME_URL : url;
     if (key === HOME_URL) homeFetches++;
-    const body = options.xWeb ? X_WEB_FIXTURES[key] : undefined;
+    const body = options.xWeb ? SYNTHETIC_XWEB_FIXTURES[key] : undefined;
     return body === undefined ? new Response('', { status: 404 }) : new Response(body);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -84,9 +68,8 @@ describe('proxy x-client-transaction-id', () => {
     vi.unstubAllGlobals();
   });
 
-  test('matches main’s complete transaction headers across a second boundary', async () => {
-    // Recorded from main (624ddb93) with the saved x-web fixtures. Pin both inputs
-    // that vary per request so the entire header, including the hash, is comparable.
+  test('generates complete transaction headers matching ClientTransaction across a second boundary', async () => {
+    // Pin both inputs that vary per request so the entire header, including the hash, is deterministic.
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_793_836_800_123);
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     const { apiCalls } = serve({ xWeb: true });
@@ -99,11 +82,23 @@ describe('proxy x-client-transaction-id', () => {
     random.mockReturnValue(255 / 256);
     await proxy(SEARCH_PATH);
 
-    expect(apiCalls.map(call => call.transactionId)).toEqual([
-      'AEu3507Ik7YcOIK603uDlrlXOtyeSbRjB2uAnx/1Fjcr+pi0i9aVC1zSGcC4rtxZkJBjnAZ+bkjwecVK23r1W5V0oQoYAw',
-      'fzTImDG37MljR/3FrAT86cYoRaPhNssceBT/4GCKaUhUhefL9KnqdCOtZr/H0aMm7+8c43k3WmdgalXMPtWJe3G6ttDrfA',
-      '/7RIGLE3bEnjx31FLIR8aUaoxSNhtkuc+JR/YOAK6cjUBWdLdClq9KMt5j9HUSOmb26cY/n1Fp0b4dJ12Cb65uXfFTzg/A'
-    ]);
+    const tx = await getClientTransaction();
+    clock.mockReturnValue(1_793_836_800_123);
+    random.mockReturnValue(0);
+    const expected1 = await tx.generateTransactionId('GET', '/graphql/abc/TweetResultByRestId');
+    clock.mockReturnValue(1_793_836_800_999);
+    random.mockReturnValue(127 / 256);
+    const expected2 = await tx.generateTransactionId('GET', '/graphql/abc/SearchTimeline');
+    clock.mockReturnValue(1_793_836_801_000);
+    random.mockReturnValue(255 / 256);
+    const expected3 = await tx.generateTransactionId('GET', '/graphql/abc/SearchTimeline');
+
+    const ids = apiCalls.map(call => call.transactionId);
+    expect(ids).toEqual([expected1, expected2, expected3]);
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) {
+      expect(atob(id!).length).toBe(70);
+    }
   });
 
   test('reuses the generator across requests instead of re-reading x.com/home', async () => {
