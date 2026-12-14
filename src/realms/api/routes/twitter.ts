@@ -13,6 +13,7 @@ import {
   profileAboutAPI
 } from '@fxembed/atmosphere/providers/twitter/profile';
 import { attachAboutAccountData } from '@fxembed/atmosphere/providers/twitter/aboutAccount';
+import { attachVideoCaptions } from '@fxembed/atmosphere/providers/twitter/captions';
 import { searchAPI, searchUsersAPI } from '@fxembed/atmosphere/providers/twitter/search';
 import {
   profileArticlesAPI,
@@ -63,6 +64,10 @@ const shouldIncludeAboutAccount = (c: Context) => {
   return isParamTruthy(c.req.query('about_account') ?? c.req.query('aboutAccount'));
 };
 
+const shouldIncludeCaptions = (c: Context) => {
+  return isParamTruthy(c.req.query('captions'));
+};
+
 export const statusAPIRequest: RouteHandler<typeof statusV2Route> = async c => {
   const host = twitterBuildHostFromContext(c);
   const { id } = c.req.valid('param');
@@ -71,6 +76,9 @@ export const statusAPIRequest: RouteHandler<typeof statusV2Route> = async c => {
   let processedResponse = await constructTwitterThread(id, false, host, lang, undefined);
   if (processedResponse.code === 200 && shouldIncludeAboutAccount(c)) {
     processedResponse = await attachAboutAccountData(host, processedResponse);
+  }
+  if (processedResponse.code === 200 && shouldIncludeCaptions(c)) {
+    processedResponse = await attachVideoCaptions(processedResponse);
   }
 
   const { httpStatus, payload } = normalizeApiJsonResponse(
@@ -138,6 +146,9 @@ export const threadAPIRequest: RouteHandler<typeof threadV2Route> = async c => {
   if (processedResponse.code === 200 && shouldIncludeAboutAccount(c)) {
     processedResponse = await attachAboutAccountData(host, processedResponse);
   }
+  if (processedResponse.code === 200 && shouldIncludeCaptions(c)) {
+    processedResponse = await attachVideoCaptions(processedResponse);
+  }
 
   const { httpStatus, payload } = normalizeApiJsonResponse(
     processedResponse,
@@ -165,13 +176,16 @@ export const conversationAPIRequest: RouteHandler<typeof conversationV2Route> = 
   const rankingMode = rankingModeMap[query.ranking_mode ?? 'likes'] ?? 'Likes';
   const cursor = query.cursor ?? null;
 
-  const processedResponse = await constructTwitterConversation(
+  let processedResponse = await constructTwitterConversation(
     id,
     host,
     rankingMode,
     cursor,
     query.lang
   );
+  if (processedResponse.code === 200 && shouldIncludeCaptions(c)) {
+    processedResponse = (await attachVideoCaptions(processedResponse)) as typeof processedResponse;
+  }
   const { httpStatus, payload } = normalizeApiJsonResponse(
     processedResponse,
     [200, 400, 401, 404, 500] as const,
