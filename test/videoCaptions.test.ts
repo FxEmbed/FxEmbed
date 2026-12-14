@@ -2,6 +2,7 @@ import { test, expect } from 'vitest';
 import {
   attachVideoCaptions,
   fetchVideoCaptions,
+  MAX_TRACKS_PER_VIDEO,
   parseHlsAttributes,
   parseSegmentUrls,
   parseSubtitleTracks
@@ -98,17 +99,68 @@ test('subtitle tracks come from the master playlist with absolute URLs', () => {
 test('a video gets one caption per track', async () => {
   const { fetcher } = fakeFetcher(PAGES);
   const captions = await fetchVideoCaptions(video('1111'), fetcher);
-  expect(captions.map(c => [c.language, c.auto_generated, c.format, c.url])).toEqual([
+  expect(captions?.map(c => [c.language, c.auto_generated, c.format, c.url])).toEqual([
     ['en', true, 'vtt', 'https://video.twimg.com/subtitles/amplify_video/1111/0/SegmentKey.vtt'],
     ['es', false, 'vtt', 'https://video.twimg.com/subtitles/amplify_video/1111/1/SegmentKey.vtt']
   ]);
 });
 
-test('no playlist, or a failed fetch, means no captions and no error', async () => {
+test('no playlist means no captions; a failed fetch means unknown, and no error', async () => {
   const { fetcher, asked } = fakeFetcher(PAGES);
   expect(await fetchVideoCaptions(video('2222', false), fetcher)).toEqual([]);
   expect(asked).toEqual([]);
-  expect(await fetchVideoCaptions(video('1111'), async () => null)).toEqual([]);
+  expect(await fetchVideoCaptions(video('1111'), async () => null)).toBeNull();
+  // the master lists tracks, but none of them can be fetched
+  expect(await fetchVideoCaptions(video('1111'), fakeFetcher({ [MASTER_URL]: MASTER_PLAYLIST }).fetcher)).toBeNull();
+  // the master lists no subtitle track at all: a known "none"
+  const noTracks = MASTER_PLAYLIST.split('\n')
+    .filter(line => !line.includes('TYPE=SUBTITLES'))
+    .join('\n');
+  expect(await fetchVideoCaptions(video('1111'), fakeFetcher({ [MASTER_URL]: noTracks }).fetcher)).toEqual([]);
+});
+
+test('malformed playlist entries are skipped, the valid tracks kept', async () => {
+  const master = MASTER_PLAYLIST.replace('URI="/amplify_video/1111/pl/s1/EsKey.m3u8"', 'URI="http://["');
+  const segments = SUBTITLE_PLAYLIST.replace(
+    '/subtitles/amplify_video/1111/0/SegmentKey.vtt',
+    'http://[\n/subtitles/amplify_video/1111/0/SegmentKey.vtt'
+  );
+  expect(parseSubtitleTracks(master, MASTER_URL).map(t => t.language)).toEqual(['en']);
+  expect(parseSegmentUrls(segments, EN_TRACK)).toEqual([
+    'https://video.twimg.com/subtitles/amplify_video/1111/0/SegmentKey.vtt'
+  ]);
+  const { fetcher } = fakeFetcher({ [MASTER_URL]: master, [EN_TRACK]: segments });
+  const captions = await fetchVideoCaptions(video('1111'), fetcher);
+  expect(captions?.map(c => c.language)).toEqual(['en']);
+});
+
+test('tracks fetched per video are bounded', async () => {
+  const many = Array.from(
+    { length: MAX_TRACKS_PER_VIDEO + 6 },
+    (_, i) => `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="t${i}",URI="/amplify_video/1111/pl/s${i}/K.m3u8",LANGUAGE="l${i}"`
+  );
+  const { fetcher, asked } = fakeFetcher({ [MASTER_URL]: ['#EXTM3U', ...many].join('\n') });
+  await fetchVideoCaptions(video('1111'), fetcher);
+  expect(asked.filter(url => url !== MASTER_URL)).toHaveLength(MAX_TRACKS_PER_VIDEO);
+});
+
+test('a video whose captions cannot be read gets no captions field; the response still returns', async () => {
+  const failing = video('3333');
+  const throwing = video('4444');
+  const response = {
+    code: 200,
+    author: null,
+    thread: null,
+    status: { media: { videos: [failing, throwing], all: [] } }
+  } as unknown as SocialThread;
+  let asked = 0;
+  const fetcher = async (url: string) => {
+    if (url === MASTER_URL && asked++ === 1) throw new Error('unexpected'); // the second video's lookup throws
+    return null;
+  };
+  await expect(attachVideoCaptions(response, fetcher)).resolves.toBe(response);
+  expect('captions' in failing).toBe(false);
+  expect('captions' in throwing).toBe(false);
 });
 
 test('attachVideoCaptions fills every copy of a video once', async () => {

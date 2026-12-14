@@ -13,12 +13,19 @@ import type { SocialThread } from '../../types/api-status.js';
  *     CHARACTERISTICS="twitter.show-text-when-muted,twitter.auto-generated"
  *
  * Each track's own playlist points to WebVTT segments
- * (`/subtitles/amplify_video/<id>/0/<key>.vtt`). Fetching them costs two upstream requests per
- * video (master playlist, then one per track), so captions are opt-in (`?captions=1`) and bounded.
+ * (`/subtitles/amplify_video/<id>/0/<key>.vtt`). Fetching them costs upstream requests (the master
+ * playlist, then one per track), so captions are opt-in (`?captions=1`) and bounded: at most
+ * MAX_CAPTIONED_VIDEOS × (1 + MAX_TRACKS_PER_VIDEO) requests per response.
+ *
+ * Captions never fail the response. A video whose captions could not be read (a failed fetch, or
+ * every track failing) gets no `captions` field; one whose playlist lists no tracks gets `[]`.
+ * Malformed entries in a playlist are skipped, keeping the valid ones.
  */
 
 /** Videos looked at per response at most: a thread of many videos must not fan out unbounded. */
 export const MAX_CAPTIONED_VIDEOS = 8;
+/** Caption tracks fetched per video at most (X lists one or two; a long list must not fan out). */
+export const MAX_TRACKS_PER_VIDEO = 4;
 const FETCH_TIMEOUT_MS = 5000;
 
 export type SubtitleTrack = {
@@ -39,6 +46,15 @@ export const parseHlsAttributes = (list: string): Record<string, string> => {
   return attributes;
 };
 
+/** `reference` resolved against `base`, or null when it is not a valid URL (it is skipped). */
+const resolveUrl = (reference: string, base: string): string | null => {
+  try {
+    return new URL(reference, base).toString();
+  } catch {
+    return null;
+  }
+};
+
 /** The subtitle tracks an HLS master playlist lists, with absolute playlist URLs. */
 export const parseSubtitleTracks = (masterPlaylist: string, masterUrl: string): SubtitleTrack[] => {
   const tracks: SubtitleTrack[] = [];
@@ -46,24 +62,27 @@ export const parseSubtitleTracks = (masterPlaylist: string, masterUrl: string): 
     if (!line.startsWith('#EXT-X-MEDIA:')) continue;
     const attributes = parseHlsAttributes(line.slice('#EXT-X-MEDIA:'.length));
     if (attributes.TYPE !== 'SUBTITLES' || !attributes.URI) continue;
+    const playlistUrl = resolveUrl(attributes.URI, masterUrl);
+    if (!playlistUrl) continue; // a malformed URI: skip this track, keep the others
     const characteristics = (attributes.CHARACTERISTICS ?? '').split(',');
     tracks.push({
       language: attributes.LANGUAGE ?? '',
       label: attributes.NAME ?? attributes.LANGUAGE ?? '',
       auto_generated: characteristics.includes('twitter.auto-generated'),
-      playlist_url: new URL(attributes.URI, masterUrl).toString()
+      playlist_url: playlistUrl
     });
   }
   return tracks;
 };
 
-/** The WebVTT segment URLs of a subtitle playlist, absolute and in order. */
+/** The WebVTT segment URLs of a subtitle playlist, absolute and in order (malformed ones skipped). */
 export const parseSegmentUrls = (subtitlePlaylist: string, playlistUrl: string): string[] =>
   subtitlePlaylist
     .split(/\r?\n/)
     .map(line => line.trim())
     .filter(line => line && !line.startsWith('#'))
-    .map(line => new URL(line, playlistUrl).toString());
+    .map(line => resolveUrl(line, playlistUrl))
+    .filter((url): url is string => url !== null);
 
 type Fetcher = (url: string) => Promise<string | null>;
 
@@ -76,16 +95,20 @@ const defaultFetcher: Fetcher = async url => {
   }
 };
 
-/** Caption tracks of one video, or [] when it has none (or they cannot be fetched). */
+/**
+ * Caption tracks of one video: [] when it has none, null when they could not be read (the master
+ * playlist failed, or every listed track failed), so the caller can leave `captions` out.
+ */
 export const fetchVideoCaptions = async (
   video: APIVideo,
   fetcher: Fetcher = defaultFetcher
-): Promise<APIVideoCaption[]> => {
+): Promise<APIVideoCaption[] | null> => {
   const master = video.formats?.find(format => format.container === 'm3u8');
   if (!master) return [];
   const playlist = await fetcher(master.url);
-  if (!playlist) return [];
-  const tracks = parseSubtitleTracks(playlist, master.url);
+  if (!playlist) return null;
+  const tracks = parseSubtitleTracks(playlist, master.url).slice(0, MAX_TRACKS_PER_VIDEO);
+  if (tracks.length === 0) return [];
   const captions = await Promise.all(
     tracks.map(async (track): Promise<APIVideoCaption | null> => {
       const trackPlaylist = await fetcher(track.playlist_url);
@@ -102,7 +125,8 @@ export const fetchVideoCaptions = async (
       };
     })
   );
-  return captions.filter((caption): caption is APIVideoCaption => caption !== null);
+  const found = captions.filter((caption): caption is APIVideoCaption => caption !== null);
+  return found.length > 0 ? found : null; // tracks listed, none readable: unknown, not "none"
 };
 
 /** Every video of a thread response (the post, its thread, and quoted posts), each once. */
@@ -146,7 +170,13 @@ export const attachVideoCaptions = async (
   await Promise.all(
     keys.map(async key => {
       const group = byKey.get(key)!;
-      const captions = await fetchVideoCaptions(group[0], fetcher);
+      let captions: APIVideoCaption[] | null = null;
+      try {
+        captions = await fetchVideoCaptions(group[0], fetcher);
+      } catch {
+        captions = null; // anything unexpected stays inside caption enrichment: the post is returned
+      }
+      if (captions === null) return; // could not be read: no `captions` field
       for (const video of group) video.captions = captions;
     })
   );
