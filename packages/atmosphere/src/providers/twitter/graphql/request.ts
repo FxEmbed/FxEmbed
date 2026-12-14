@@ -66,6 +66,8 @@ export const graphqlRequest = async (
   const allVariables = { ...query.variables, ...(variables ?? {}) };
   const { apiRoot } = getTwitterProviderEnv();
 
+  console.log(`📤 ${query.queryName} (${JSON.stringify(variables)})`);
+
   const url =
     `${apiRoot}/graphql/${query.queryId}/${query.queryName}` +
     `?variables=${encodeURIComponent(JSON.stringify(allVariables))}` +

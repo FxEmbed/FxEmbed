@@ -116,22 +116,34 @@ export const twitterFetch = async (
       const csrfToken = crypto.randomUUID().replace(/-/g, '');
 
       if (cache === null) {
+        console.log('Caching unavailable, requesting new token');
         newTokenGenerated = true;
       }
 
       if (!newTokenGenerated && cache) {
+        const timeBefore = performance.now();
         const cachedResponse = await cache.match(
           activeGuestState.guestTokenRequestCacheDummy.clone()
         );
+        const timeAfter = performance.now();
+
+        console.log(`Searched cache for token, took ${timeAfter - timeBefore}ms`);
+
         if (cachedResponse) {
+          console.log('Token cache hit');
           activate = cachedResponse;
         } else {
+          console.log('Token cache miss');
           newTokenGenerated = true;
         }
       }
 
       if (newTokenGenerated || activate === null) {
+        const timeBefore = performance.now();
         activate = await fetch(activeGuestState.guestTokenRequest.clone());
+        const timeAfter = performance.now();
+
+        console.log(`Guest token request after ${timeAfter - timeBefore}ms`);
       }
 
       let activateJson: { guest_token: string };
@@ -143,6 +155,10 @@ export const twitterFetch = async (
       }
 
       const guestToken = activateJson?.guest_token || generateSnowflake();
+
+      if (activateJson) {
+        console.log(newTokenGenerated ? 'Activated guest:' : 'Using guest:', activateJson);
+      }
 
       headers['Cookie'] = [
         `guest_id_ads=v1%3A${guestToken}`,
@@ -164,6 +180,7 @@ export const twitterFetch = async (
 
     try {
       if (useElongator && typeof host.twitterProxy !== 'undefined') {
+        const performanceStart = performance.now();
         const headers2 = headers;
         headers2['x-twitter-auth-type'] = 'OAuth2Session';
         apiRequest = await withTimeout((signal: AbortSignal) =>
@@ -174,8 +191,11 @@ export const twitterFetch = async (
             body: body
           })
         );
+        const performanceEnd = performance.now();
+        console.log(`Account proxy request finished after ${performanceEnd - performanceStart}ms`);
         responseHeaders = apiRequest.headers;
       } else if (useElongator && host.credentialKey) {
+        const performanceStart = performance.now();
         const headers2 = { ...headers };
         headers2['x-twitter-auth-type'] = 'OAuth2Session';
         const proxyResult = await withTimeout((signal: AbortSignal) =>
@@ -193,6 +213,8 @@ export const twitterFetch = async (
             { waitUntil: host.waitUntil }
           )
         );
+        const performanceEnd = performance.now();
+        console.log(`Account proxy request finished after ${performanceEnd - performanceStart}ms`);
         if (proxyResult.ok) {
           responseHeaders = proxyResult.headers;
           if (proxyResult.rawText !== undefined) {
@@ -213,6 +235,7 @@ export const twitterFetch = async (
           responseHeaders = apiRequest.headers;
         }
       } else {
+        const performanceStart = performance.now();
         apiRequest = await withTimeout((signal: AbortSignal) =>
           fetch(url, {
             method: method,
@@ -221,6 +244,8 @@ export const twitterFetch = async (
             body: body
           })
         );
+        const performanceEnd = performance.now();
+        console.log(`Guest API request successful after ${performanceEnd - performanceStart}ms`);
         responseHeaders = apiRequest.headers;
       }
 
@@ -279,6 +304,7 @@ export const twitterFetch = async (
     }
 
     const remainingRateLimit = parseInt(responseHeaders?.get('x-rate-limit-remaining') || '0');
+    console.log(`Remaining rate limit: ${remainingRateLimit} requests`);
     if (!useElongator && remainingRateLimit < 10) {
       console.log(`Purging token on this edge due to low rate limit remaining`);
       try {
@@ -310,6 +336,7 @@ export const twitterFetch = async (
     }
     try {
       if (host.waitUntil && newTokenGenerated && activate && cache && activeGuestState) {
+        console.log('Caching guest token');
         const cachingResponse = new Response(await activate.clone().text(), {
           headers: {
             ...activeGuestState.tokenHeaders,
@@ -323,6 +350,7 @@ export const twitterFetch = async (
     } catch (error) {
       console.error((error as Error).stack);
     }
+    console.log('twitterFetch is all done here, see you soon!');
     return response;
   }
 

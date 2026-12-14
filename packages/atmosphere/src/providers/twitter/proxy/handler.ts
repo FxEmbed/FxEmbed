@@ -271,13 +271,19 @@ export async function proxyTwitterJson(
       newRequestInit.headers = headers;
 
       const newRequest = new Request(apiUrl, newRequestInit);
+      const startTime = performance.now();
       response = await fetch(newRequest);
+      const endTime = performance.now();
+      console.log(`Fetch completed in ${endTime - startTime}ms`);
 
       const rawBody = await response.text();
       const decodedBody = extractJsonObject(rawBody);
 
       const rateLimitRemaining = response.headers.get('x-rate-limit-remaining');
+      console.log(`Rate limit remaining for account: ${rateLimitRemaining ?? 'N/A'}`);
       const rateLimitReset = response.headers.get('x-rate-limit-reset');
+      const rateLimitResetDate = new Date(Number(rateLimitReset ?? '0') * 1000);
+      console.log(`Rate limit reset for account: ${rateLimitResetDate}`);
       const rateLimited = rateLimitRemaining === '0' || response.status === 429;
       if (rateLimited) {
         const now = Date.now();
@@ -292,6 +298,10 @@ export async function proxyTwitterJson(
       }
 
       try {
+        console.log('---------------------------------------------');
+        console.log(
+          `Attempt #${attempts + 1} with account ${redactUsername ? '[REDACTED]' : username}`
+        );
         json = JSON.parse(decodedBody) as unknown;
 
         if (
@@ -368,6 +378,7 @@ export async function proxyTwitterJson(
     }
 
     if (errors) {
+      console.log(`Account is not working, trying another one...`);
       attempts++;
       if (attempts > maxAttempts) {
         console.log('Maximum failed attempts reached');
@@ -375,6 +386,8 @@ export async function proxyTwitterJson(
       }
     }
   } while (errors);
+
+  console.log(`Got our response with code ${response.status}, we're done here!`);
 
   return {
     ok: true,

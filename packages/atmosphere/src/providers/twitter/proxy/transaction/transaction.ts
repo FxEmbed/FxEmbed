@@ -43,6 +43,7 @@ async function cachedFetch(
   fetchNew = false,
   waitUntil?: (p: Promise<unknown>) => void
 ): Promise<FetchedText> {
+  const startTime = performance.now();
   const request = new Request(url, init);
   const cache = request.method === 'GET' ? getDefaultCache() : undefined;
   const maxAge = url.startsWith('https://abs.twimg.com/')
@@ -54,11 +55,15 @@ async function cachedFetch(
       const createdAt = Number(hit.headers.get('x-ctid-created-at') ?? NaN);
       const age = Date.now() - createdAt;
       if (age >= 0 && age < maxAge * 1000) {
+        const endTime = performance.now();
+        console.log(`Cache hit for ${url} in ${endTime - startTime}ms`);
         return { text: await hit.text(), createdAt };
       }
     }
   }
   const response = await fetch(fetchNew ? new Request(url + `?${Math.random()}`, init) : request);
+  const endTime = performance.now();
+  console.log(`Cache miss for ${url} in ${endTime - startTime}ms`);
   const createdAt = Date.now();
   if (response.ok && cache) {
     const cached = new Response(response.clone().body, {
