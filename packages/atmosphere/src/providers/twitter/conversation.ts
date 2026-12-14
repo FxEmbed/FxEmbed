@@ -1,4 +1,3 @@
-import { getTwitterProviderEnv } from '../twitter-runtime.js';
 import { hasTwitterAccountProxy } from './accountProxy.js';
 import { buildLanguageHeaders } from '../../helpers/language.js';
 import { isGraphQLTwitterStatus } from '../../helpers/graphql-twitter.js';
@@ -18,7 +17,7 @@ import {
   TweetResultsByRestIdsQuery
 } from './graphql/queries.js';
 import { graphqlRequest } from './graphql/request.js';
-import { graphQLOrchestrator } from './graphql/orchestrator.js';
+import { graphQLOrchestrator, type GraphQLEndpointMethod } from './graphql/orchestrator.js';
 import { isTwitterNumericStatusId } from '../../helpers/snowflake.js';
 import { cached, cacheKey } from '../../cache/index.js';
 import { TwitterCacheTTL } from './cache-policy.js';
@@ -224,20 +223,79 @@ const isTweetUnavailable = (response: unknown): response is TweetStub => {
 
 export type TweetDetailRankingMode = 'Relevance' | 'Recency' | 'Likes';
 
-const validateThreadedConversationResponse = (_conversation: unknown): boolean => {
-  const conversation = _conversation as TweetDetailResponse;
-  const instructions = conversation?.data?.threaded_conversation_with_injections_v2?.instructions;
-  if (Array.isArray(instructions)) {
-    return true;
-  }
-  return Array.isArray(conversation?.errors);
+type StatusMethod = Pick<GraphQLEndpointMethod, 'query' | 'variables' | 'validator'>;
+
+/** Only the first method is selectable. The orchestrator retries in descending weight order. */
+const orderedMethods = (methods: StatusMethod[]): GraphQLEndpointMethod[] =>
+  methods.map((method, index) => ({
+    ...method,
+    name: method.query.queryName,
+    weight: methods.length - index,
+    fallbackOnly: index > 0
+  }));
+
+const validateBatch = (response: unknown) => {
+  const result = getResultFromResponse(
+    response as TweetResultsByIdsResponse | TweetResultsByRestIdsResponse
+  );
+  return Boolean(result?.__typename || (result as TweetStub | null)?.reason);
 };
 
-/**
- * TweetDetail (50/period) vs ConversationTimeline (150/period) at 1:3 to level rate limits.
- * Uses graphQLOrchestrator weighted selection (same distribution as the former Math.random split).
- * @param processThread - When true, uses the same 1000/3000 weights as fetchSingleStatus for these two endpoints.
- */
+/** Both web queries can return full article bodies. Only embeds can use the batch query. */
+const webPostMethods = (host: TwitterBuildHost, id: string): StatusMethod[] => {
+  const methods: StatusMethod[] = [
+    {
+      query: TweetResultByRestIdQuery,
+      variables: { tweetId: id },
+      validator: response =>
+        Boolean((response as TweetResultByRestIdResponse)?.data?.tweetResult?.result?.__typename)
+    }
+  ];
+  if (
+    host.isStatusEmbed &&
+    hasTwitterAccountProxy({ TwitterProxy: host.twitterProxy, CREDENTIAL_KEY: host.credentialKey })
+  ) {
+    methods.unshift({
+      query: TweetResultsByRestIdsQuery,
+      variables: { tweetIds: [id] },
+      validator: validateBatch
+    });
+  }
+  return methods;
+};
+
+const threadMethods = (
+  host: TwitterBuildHost,
+  status: string,
+  cursor: string | null = null,
+  rankingMode?: TweetDetailRankingMode
+): StatusMethod[] => {
+  const validator = (response: unknown) =>
+    Array.isArray(
+      (response as TweetDetailResponse)?.data?.threaded_conversation_with_injections_v2
+        ?.instructions
+    );
+  const methods: StatusMethod[] = [
+    {
+      query: ConversationTimelineQuery,
+      validator,
+      variables: {
+        focal_tweet_id: status,
+        cursor,
+        ...(rankingMode ? { ranking_mode: rankingMode } : {})
+      }
+    }
+  ];
+  if (host.isStatusEmbed) {
+    methods.unshift({
+      query: TweetDetailQuery,
+      validator,
+      variables: { focalTweetId: status, cursor, ...(rankingMode ? { rankingMode } : {}) }
+    });
+  }
+  return methods;
+};
+
 export const fetchTweetDetail = async (
   host: TwitterBuildHost,
   status: string,
@@ -249,34 +307,12 @@ export const fetchTweetDetail = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'threadedConversation',
-      methods: [
-        {
-          name: 'ConversationTimeline',
-          query: ConversationTimelineQuery,
-          weight: 150,
-          validator: validateThreadedConversationResponse,
-          variables: {
-            focal_tweet_id: status,
-            cursor,
-            ...(rankingMode ? { ranking_mode: rankingMode } : {})
-          }
-        },
-        {
-          name: 'TweetDetail',
-          query: TweetDetailQuery,
-          weight: 150,
-          validator: validateThreadedConversationResponse,
-          variables: {
-            focalTweetId: status,
-            cursor,
-            ...(rankingMode ? { rankingMode } : {})
-          }
-        }
-      ],
+      methods: orderedMethods(threadMethods(host, status, cursor, rankingMode)),
       required: true,
       headers: langHeaders,
       cache: {
         namespace: 'conversation',
+        identity: { status, cursor, rankingMode, headers: langHeaders },
         ttl: TwitterCacheTTL.conversation,
         shouldCache: isCacheableStatusResponse
       }
@@ -397,7 +433,7 @@ export const fetchByRestIds = async (
 
 /**
  * ConversationTimeline returns a compact ArticleEntity (title/preview/cover) without
- * `content_state.blocks`. TweetResultsByRestId usually includes the full body; merge it in
+ * `content_state.blocks`. The web post queries usually include the full body; merge it in
  * without discarding fields from the first parse.
  */
 const enrichArticleWithFullContent = async (
@@ -412,9 +448,23 @@ const enrichArticleWithFullContent = async (
     return status;
   }
 
-  console.log('Article lacks content blocks, re-fetching with TweetResultsByRestId...');
-  const articleResponse = await fetchByRestIds([tweetRestId], host, undefined, language);
-  const raw = articleResponse?.data?.tweetResult?.[0]?.result;
+  const headers = buildLanguageHeaders(language);
+  const { article } = await graphQLOrchestrator(host, [
+    {
+      key: 'article',
+      methods: orderedMethods(webPostMethods(host, tweetRestId)),
+      headers,
+      cache: {
+        namespace: 'article',
+        identity: { tweetRestId, headers },
+        ttl: TwitterCacheTTL.status,
+        shouldCache: isCacheableStatusResponse
+      }
+    }
+  ]);
+  const raw = getResultFromResponse(
+    article.data as TweetResultByRestIdResponse | TweetResultsByRestIdsResponse
+  );
   if (!raw || !isGraphQLTwitterStatus(raw)) {
     return status;
   }
@@ -836,13 +886,6 @@ const filterBucketStatuses = (tweets: GraphQLTwitterStatus[], original: GraphQLT
   );
 };
 
-/**
- * Fetches a single status using the orchestrator with dynamic endpoint selection
- * @param id - Status ID to fetch
- * @param c - Hono context
- * @param processThread - Whether this is for thread processing (affects TweetDetail priority)
- * @returns The status response or null
- */
 const fetchSingleStatus = (
   id: string,
   host: TwitterBuildHost,
@@ -852,8 +895,7 @@ const fetchSingleStatus = (
   cached(
     host,
     {
-      /* Thread lookups prefer TweetDetail, single lookups prefer TweetResultByRestId; the two
-         return different shapes, so they get separate entries. */
+      /* Share raw results across callers, keeping thread and single-post shapes separate. */
       key: cacheKey(
         'twitter',
         'status',
@@ -879,17 +921,6 @@ const fetchSingleStatusUncached = async (
   | TweetResultsByRestIdsResponse
   | null
 > => {
-  // Determine weights based on context
-  const isApiHost = (() => {
-    try {
-      const url = new URL(host.request?.url ?? 'https://localhost/');
-      return getTwitterProviderEnv().apiHostList.includes(url.hostname);
-    } catch (e) {
-      console.error(e);
-      return false;
-    }
-  })();
-
   const hasElongator = hasTwitterAccountProxy({
     TwitterProxy: host.twitterProxy,
     CREDENTIAL_KEY: host.credentialKey
@@ -906,74 +937,17 @@ const fetchSingleStatusUncached = async (
     }
   }
 
-  // Build methods with dynamic weights
+  // Exhaust the requested shape before trying the other one, especially for thread unrolling.
+  const thread = threadMethods(host, id);
+  const single = [
+    ...webPostMethods(host, id),
+    { query: TweetResultsByIdsQuery, variables: { rest_ids: [id] }, validator: validateBatch }
+  ];
   const results = await graphQLOrchestrator(host, [
     {
       key: 'status',
       headers: langHeaders,
-      methods: [
-        {
-          name: 'TweetDetail',
-          query: TweetDetailQuery,
-          weight: 150,
-          fallbackOnly: !processThread,
-          variables: { focalTweetId: id },
-          validator: (response: unknown) => {
-            const conversation = response as TweetDetailResponse;
-            const instructions =
-              conversation?.data?.threaded_conversation_with_injections_v2?.instructions;
-            return Boolean(instructions && Array.isArray(instructions));
-          }
-        },
-        {
-          name: 'ConversationTimeline',
-          query: ConversationTimelineQuery,
-          weight: 150,
-          fallbackOnly: !processThread,
-          variables: { focal_tweet_id: id },
-          validator: (response: unknown) => {
-            const conversation = response as TweetDetailResponse;
-            const instructions =
-              conversation?.data?.threaded_conversation_with_injections_v2?.instructions;
-            return Boolean(instructions && Array.isArray(instructions));
-          }
-        },
-        {
-          name: 'TweetResultByRestId',
-          query: TweetResultByRestIdQuery,
-          weight: 500,
-          fallbackOnly: processThread,
-          variables: { tweetId: id },
-          validator: (response: unknown) => {
-            const r = response as TweetResultByRestIdResponse;
-            return Boolean(r?.data?.tweetResult?.result?.__typename);
-          }
-        },
-        {
-          name: 'TweetResultsByIdsQuery',
-          query: TweetResultsByIdsQuery,
-          weight: 500,
-          fallbackOnly: processThread || isApiHost,
-          variables: { rest_ids: [id] },
-          validator: (response: unknown) => {
-            const r = (response as TweetResultsByIdsResponse)?.data?.tweet_results?.[0]?.result as
-              GraphQLTwitterStatus | TweetStub | undefined;
-            return Boolean((r as GraphQLTwitterStatus)?.__typename || (r as TweetStub)?.reason);
-          }
-        },
-        {
-          name: 'TweetResultsByRestIds',
-          query: TweetResultsByRestIdsQuery,
-          weight: 500,
-          fallbackOnly: processThread,
-          variables: { tweetIds: [id] },
-          validator: (response: unknown) => {
-            const r = (response as TweetResultsByRestIdsResponse)?.data?.tweetResult?.[0]
-              ?.result as GraphQLTwitterStatus | TweetStub | undefined;
-            return Boolean((r as GraphQLTwitterStatus)?.__typename || (r as TweetStub)?.reason);
-          }
-        }
-      ],
+      methods: orderedMethods(processThread ? [...thread, ...single] : [...single, ...thread]),
       required: true
     }
   ]);

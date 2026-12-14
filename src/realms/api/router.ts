@@ -1,3 +1,4 @@
+import type { Context } from 'hono';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { registerOpenApiJsonRoute } from './openapi-json-route';
 import { apiOpenapiValidationHook } from './openapi-validation-hook';
@@ -101,10 +102,11 @@ registerOpenApiJsonRoute(api, '/2/openapi.json', {
 });
 
 /* Current v1 API endpoints. Currently, these still go through the Twitter embed requests. API v2+ won't do this. */
-api.get('/status/:id', statusRequest);
-api.get('/status/:id/:language', statusRequest);
-api.get('/:handle/status/:id', statusRequest);
-api.get('/:handle/status/:id/:language', statusRequest);
+const legacyStatusRequest = (c: Context) => statusRequest(c, true);
+api.get('/status/:id', legacyStatusRequest);
+api.get('/status/:id/:language', legacyStatusRequest);
+api.get('/:handle/status/:id', legacyStatusRequest);
+api.get('/:handle/status/:id/:language', legacyStatusRequest);
 api.get('/robots.txt', async c => c.text(Strings.ROBOTS_TXT_API));
 
 api.get('/:handle', profileRequest);

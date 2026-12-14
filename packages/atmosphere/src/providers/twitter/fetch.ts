@@ -210,7 +210,7 @@ export const twitterFetch = async (
               CREDENTIAL_KEY: host.credentialKey,
               EXCEPTION_DISCORD_WEBHOOK: host.exceptionWebhookUrl
             },
-            { waitUntil: host.waitUntil }
+            { waitUntil: host.waitUntil, isStatusEmbed: host.isStatusEmbed }
           )
         );
         const performanceEnd = performance.now();

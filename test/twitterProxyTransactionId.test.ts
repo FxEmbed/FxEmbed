@@ -8,6 +8,7 @@ import {
   proxyTwitterRequest,
   resetTwitterAccountCooldowns
 } from '../packages/atmosphere/src/providers/twitter/proxy/handler.js';
+import { twitterFetch } from '../packages/atmosphere/src/providers/twitter/fetch.js';
 import * as twitterRuntime from '../packages/atmosphere/src/providers/twitter-runtime.js';
 import {
   getClientTransaction,
@@ -250,6 +251,49 @@ describe('proxy x-client-transaction-id', () => {
     });
     return order;
   }
+
+  test.each([
+    'TweetResultsByRestIds',
+    'TweetDetail',
+    'TweetResultByRestId',
+    'TweetResultsByIdsQuery',
+    'ConversationTimeline'
+  ])(
+    'embed %s tries active accounts first and can still fall back to suspended accounts',
+    async operation => {
+      const order = servePool([suspended, ...accounts], Response.json({}), Response.json({}));
+      const url = 'https://api.x.com/graphql/abc/' + operation;
+      const host = { credentialKey: 'key', t: (key: string) => key };
+      await twitterFetch({ ...host, isStatusEmbed: true }, { url });
+      expect(order).toEqual(['first', 'second', 'suspended']);
+      await twitterFetch(host, { url });
+      expect(order.at(-1)).toBe('suspended');
+    }
+  );
+
+  test('random selection prefers active accounts for embeds and falls back when none are found', async () => {
+    const order = servePool([]);
+    const rt = twitterRuntime.getTwitterProxyRuntime();
+    delete rt.getShuffledTwitterAccounts;
+    vi.spyOn(rt, 'getRandomTwitterAccount')
+      .mockReturnValueOnce(suspended)
+      .mockReturnValueOnce(accounts[0]!)
+      .mockReturnValue(suspended);
+    const request = new Request('https://proxy.invalid' + TWEET_PATH);
+    await proxyTwitterRequest(request, {}, { isStatusEmbed: true });
+    await proxyTwitterRequest(request, {}, { isStatusEmbed: true });
+    expect(order).toEqual(['first', 'suspended']);
+  });
+
+  test('embed priority leaves unrelated operations in shuffled order', async () => {
+    const order = servePool([suspended, ...accounts]);
+    await proxyTwitterRequest(
+      new Request('https://proxy.invalid/graphql/abc/UserByScreenName'),
+      {},
+      { isStatusEmbed: true }
+    );
+    expect(order).toEqual(['suspended']);
+  });
 
   test('rotates past a temporary suspension without alerting Discord when account is marked suspended', async () => {
     const webhook = 'https://discord.test/api/webhooks/temp-suspend';

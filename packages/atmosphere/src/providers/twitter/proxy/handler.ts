@@ -25,6 +25,15 @@ const ERROR_COOLDOWN_MS = 60_000;
 /** REST paths or GraphQL operation names, as returned by endpointBucketForPath. */
 const ACTIVE_ACCOUNT_REQUIRED = new Set(['/2/grok/translation.json']);
 
+/** Only status lookups (including their fallbacks) get embed account priority. */
+const STATUS_ENDPOINTS = new Set([
+  'TweetResultsByRestIds',
+  'TweetResultByRestId',
+  'TweetResultsByIdsQuery',
+  'TweetDetail',
+  'ConversationTimeline'
+]);
+
 /** Isolate-local cooldowns keyed by `${username}:${endpointBucket}` -> expiresAtMs. */
 const accountCooldowns = new Map<string, number>();
 
@@ -34,6 +43,7 @@ export function resetTwitterAccountCooldowns(): void {
 }
 
 export type ProxyTwitterOptions = {
+  isStatusEmbed?: boolean;
   waitUntil?: (p: Promise<unknown>) => void;
 };
 
@@ -95,7 +105,11 @@ function setAccountCooldown(username: string, bucket: string, expiresAtMs: numbe
   }
 }
 
-function buildAccountQueue(bucket: string, activeOnly: boolean): TwitterCredentials[] | null {
+function buildAccountQueue(
+  bucket: string,
+  activeOnly: boolean,
+  preferActive: boolean
+): TwitterCredentials[] | null {
   const rt = getTwitterProxyRuntime();
   if (!rt.getShuffledTwitterAccounts) return null;
   const accounts = rt.getShuffledTwitterAccounts();
@@ -104,19 +118,25 @@ function buildAccountQueue(bucket: string, activeOnly: boolean): TwitterCredenti
   if (all.length <= 1) return all;
   const now = Date.now();
   const healthy: TwitterCredentials[] = [];
+  const suspended: TwitterCredentials[] = [];
   const cooledDown: { account: TwitterCredentials; expires: number }[] = [];
   for (const acc of all) {
     const exp = accountCooldowns.get(`${acc.username}:${bucket}`) ?? 0;
     if (exp > now) {
       cooledDown.push({ account: acc, expires: exp });
+    } else if (preferActive && acc.suspended) {
+      suspended.push(acc);
     } else {
       healthy.push(acc);
     }
   }
-  if (cooledDown.length === 0) return all;
-  // Keep the shuffle for healthy accounts and try the earliest reset first on fallback.
+  // Preserve shuffle within each group. Accounts on cooldown stay last for every caller.
+  if (cooledDown.length === 0 && suspended.length === 0) return all;
   cooledDown.sort((a, b) => a.expires - b.expires);
-  return healthy.concat(cooledDown.map(({ account }) => account));
+  return healthy.concat(
+    suspended,
+    cooledDown.map(({ account }) => account)
+  );
 }
 
 /**
@@ -194,7 +214,8 @@ export async function proxyTwitterJson(
   let transactionIdFailed = false;
 
   const activeOnly = ACTIVE_ACCOUNT_REQUIRED.has(endpointBucket);
-  const accountQueue = buildAccountQueue(endpointBucket, activeOnly);
+  const preferActive = Boolean(options.isStatusEmbed && STATUS_ENDPOINTS.has(endpointBucket));
+  const accountQueue = buildAccountQueue(endpointBucket, activeOnly, preferActive);
   let queueIndex = 0;
   let temporarySuspensions = 0;
   /** Set after enough temporary suspensions so a later pick cannot land on a flagged account. */
@@ -213,11 +234,13 @@ export async function proxyTwitterJson(
     }
     // Runtimes that only expose random selection cannot enumerate the eligible pool.
     const rt = getTwitterProxyRuntime();
+    let fallback: TwitterCredentials | undefined;
     for (let i = 0; i < maxAttempts; i++) {
       const account = rt.getRandomTwitterAccount();
-      if (!skipSuspended || !account.suspended) return account;
+      if (!account.suspended || (!skipSuspended && !preferActive)) return account;
+      if (!skipSuspended) fallback ??= account;
     }
-    return undefined;
+    return fallback;
   }
 
   do {
@@ -281,7 +304,9 @@ export async function proxyTwitterJson(
 
       const rateLimitRemaining = response.headers.get('x-rate-limit-remaining');
       const rateLimitLimit = response.headers.get('x-rate-limit-limit');
-      console.log(`Rate limit remaining for account: ${rateLimitRemaining ?? 'N/A'} of ${rateLimitLimit ?? 'N/A'} `);
+      console.log(
+        `Rate limit remaining for account: ${rateLimitRemaining ?? 'N/A'} of ${rateLimitLimit ?? 'N/A'} `
+      );
       const rateLimitReset = response.headers.get('x-rate-limit-reset');
       const rateLimitResetDate = new Date(Number(rateLimitReset ?? '0') * 1000);
       console.log(`Rate limit reset for account: ${rateLimitResetDate}`);
