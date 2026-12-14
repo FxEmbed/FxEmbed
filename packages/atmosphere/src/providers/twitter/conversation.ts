@@ -313,7 +313,10 @@ export const fetchTweetDetail = async (
       cache: {
         namespace: 'conversation',
         identity: { status, cursor, rankingMode, headers: langHeaders },
-        ttl: TwitterCacheTTL.conversation,
+        ttl:
+          rankingMode === 'Recency' && !cursor
+            ? TwitterCacheTTL.conversationLatest
+            : TwitterCacheTTL.conversation,
         shouldCache: isCacheableStatusResponse
       }
     }

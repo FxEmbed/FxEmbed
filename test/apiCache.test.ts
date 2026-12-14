@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   cached,
   cacheGet,
@@ -194,6 +194,33 @@ describe('X/Twitter API caching', () => {
     const response = await apiGet('/2/status/20', env);
     expect(await response.json()).toMatchObject({ status: { id: '20' } });
     expect(calls).toEqual(['TweetResultsByRestIds']);
+  });
+
+  test.each([
+    ['the first recency page', '?ranking_mode=recency', 5],
+    ['later recency pages', '?ranking_mode=recency&cursor=next-page', 60],
+    ['the default ranking', '', 60]
+  ])('conversations cache %s for the expected time', async (_name, query, ttl) => {
+    const { env, calls } = countingHarness();
+    const conversationLookups = () =>
+      calls.filter(op => op === 'TweetDetail' || op === 'ConversationTimeline').length;
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      expect((await apiGet(`/2/conversation/20${query}`, env)).status).toBe(200);
+      expect(conversationLookups()).toBe(1);
+      await flush();
+
+      clock.mockReturnValue(start + ttl * 1000 - 1);
+      expect((await apiGet(`/2/conversation/20${query}`, env)).status).toBe(200);
+      expect(conversationLookups()).toBe(1);
+
+      clock.mockReturnValue(start + ttl * 1000);
+      expect((await apiGet(`/2/conversation/20${query}`, env)).status).toBe(200);
+      expect(conversationLookups()).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test('profile timelines reuse the screen name → id mapping and the timeline page', async () => {
