@@ -256,43 +256,51 @@ describe('proxy x-client-transaction-id', () => {
     return order;
   }
 
-  test('still uses a suspended account before three temporary suspensions', async () => {
+  test('still uses a suspended account before five temporary suspensions', async () => {
     const order = servePool(
       [
         { username: 'a', authToken: 'a', csrfToken: 'csrf' },
         { username: 'b', authToken: 'b', csrfToken: 'csrf' },
+        { username: 'c', authToken: 'c', csrfToken: 'csrf' },
+        { username: 'd', authToken: 'd', csrfToken: 'csrf' },
         { username: 's', authToken: 's', csrfToken: 'csrf', suspended: true }
       ],
+      tempSuspensionResponse(),
+      tempSuspensionResponse(),
       tempSuspensionResponse(),
       tempSuspensionResponse(),
       Response.json({ data: { ok: true } })
     );
 
     expect((await proxy(TWEET_PATH)).status).toBe(200);
-    expect(order).toEqual(['a', 'b', 's']);
+    expect(order).toEqual(['a', 'b', 'c', 'd', 's']);
   });
 
-  test('after three temporary suspensions, skips accounts marked suspended', async () => {
+  test('after five temporary suspensions, skips accounts marked suspended', async () => {
     const order = servePool(
       [
         { username: 's1', authToken: 's1', csrfToken: 'csrf', suspended: true },
         { username: 's2', authToken: 's2', csrfToken: 'csrf', suspended: true },
-        { username: 'ok', authToken: 'ok', csrfToken: 'csrf' },
+        { username: 'ok1', authToken: 'ok1', csrfToken: 'csrf' },
         { username: 's3', authToken: 's3', csrfToken: 'csrf', suspended: true },
+        { username: 'ok2', authToken: 'ok2', csrfToken: 'csrf' },
+        { username: 's4', authToken: 's4', csrfToken: 'csrf', suspended: true },
         { username: 'good', authToken: 'good', csrfToken: 'csrf' }
       ],
+      tempSuspensionResponse(),
+      tempSuspensionResponse(),
       tempSuspensionResponse(),
       tempSuspensionResponse(),
       tempSuspensionResponse()
     );
 
     expect((await proxy(TWEET_PATH)).status).toBe(200);
-    expect(order).toEqual(['s1', 's2', 'ok', 'good']);
+    expect(order).toEqual(['s1', 's2', 'ok1', 's3', 'ok2', 'good']);
   });
 
-  test('returns 503 when three temporary suspensions leave only suspended accounts', async () => {
+  test('returns 503 when five temporary suspensions leave only suspended accounts', async () => {
     const order = servePool(
-      ['s1', 's2', 's3', 's4'].map(username => ({
+      ['s1', 's2', 's3', 's4', 's5', 's6'].map(username => ({
         username,
         authToken: username,
         csrfToken: 'csrf',
@@ -301,14 +309,16 @@ describe('proxy x-client-transaction-id', () => {
       tempSuspensionResponse(),
       tempSuspensionResponse(),
       tempSuspensionResponse(),
+      tempSuspensionResponse(),
+      tempSuspensionResponse(),
       tempSuspensionResponse()
     );
 
     expect((await proxy(TWEET_PATH)).status).toBe(503);
-    expect(order).toEqual(['s1', 's2', 's3']);
+    expect(order).toEqual(['s1', 's2', 's3', 's4', 's5']);
   });
 
-  test('after three temporary suspensions, random selection skips suspended accounts', async () => {
+  test('after five temporary suspensions, random selection skips suspended accounts', async () => {
     const rt = twitterRuntime.getTwitterProxyRuntime();
     const suspendedAccount = {
       username: 's',
@@ -321,6 +331,8 @@ describe('proxy x-client-transaction-id', () => {
       { ...suspendedAccount, username: 's1', authToken: 's1' },
       { ...suspendedAccount, username: 's2', authToken: 's2' },
       { ...suspendedAccount, username: 's3', authToken: 's3' },
+      { ...suspendedAccount, username: 's4', authToken: 's4' },
+      { ...suspendedAccount, username: 's5', authToken: 's5' },
       suspendedAccount,
       good
     ];
@@ -336,7 +348,7 @@ describe('proxy x-client-transaction-id', () => {
     });
 
     expect((await proxy(TWEET_PATH)).status).toBe(200);
-    expect(order).toEqual(['s1', 's2', 's3', 'good']);
+    expect(order).toEqual(['s1', 's2', 's3', 's4', 's5', 'good']);
   });
 
   test('rotates past a temporary suspension without alerting Discord when account is marked suspended', async () => {
