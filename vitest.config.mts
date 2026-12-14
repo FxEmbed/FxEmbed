@@ -55,7 +55,7 @@ export default defineConfig({
   test: {
     include: ['test/*.ts'],
     globals: true,
-    env: { ...WORKER_TEST_PROCESS_ENV },
+    env: { ...WORKER_TEST_PROCESS_ENV, CI: process.env.CI ?? '' },
     coverage: {
       include: ['src/**/*.{ts,js}']
     }

@@ -61,15 +61,32 @@ describe('ClientTransaction indices extraction', () => {
     vi.unstubAllGlobals();
   });
 
-  test('extracts key-byte indices from live x.com', { timeout: 15_000 }, async () => {
+  test('extracts key-byte indices from hashed chunks (x-web layout)', async () => {
+    serve(SYNTHETIC_XWEB_FIXTURES);
+
     const tx = await ClientTransaction.create();
-    expect(consoleLogs.some(l => /^Indices: \d+(,\d+)+$/.test(l))).toBe(true);
+    expect(consoleLogs).toContain('Indices: 0,13,31,41');
     expect(consoleLogs.some(l => /^Animation key: [0-9a-f]+$/.test(l))).toBe(true);
 
     const id = await tx.generateTransactionId('GET', '/i/api/graphql/xxxx/SearchTimeline');
     // 48 key bytes + 4 time bytes + 16 hash bytes + 1 constant + 1 random xor byte
     expect(atob(id).length).toBe(70);
   });
+
+  // GitHub Actions runs on Azure datacenter IPs that x.com routinely blocks/challenges.
+  test.skipIf(process.env.CI === 'true')(
+    'extracts key-byte indices from live x.com',
+    { timeout: 15_000 },
+    async () => {
+      const tx = await ClientTransaction.create();
+      expect(consoleLogs.some(l => /^Indices: \d+(,\d+)+$/.test(l))).toBe(true);
+      expect(consoleLogs.some(l => /^Animation key: [0-9a-f]+$/.test(l))).toBe(true);
+
+      const id = await tx.generateTransactionId('GET', '/i/api/graphql/xxxx/SearchTimeline');
+      // 48 key bytes + 4 time bytes + 16 hash bytes + 1 constant + 1 random xor byte
+      expect(atob(id).length).toBe(70);
+    }
+  );
 
   test('decodes numeric and named references in migration inputs exactly once', async () => {
     const requests: Request[] = [];
