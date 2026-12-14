@@ -19,6 +19,9 @@ const maxAttempts = 9;
 const MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 const ERROR_COOLDOWN_MS = 60_000;
 
+/** REST paths or GraphQL operation names, as returned by endpointBucketForPath. */
+const ACTIVE_ACCOUNT_REQUIRED = new Set(['/2/grok/translation.json']);
+
 /** Isolate-local cooldowns keyed by `${username}:${endpointBucket}` -> expiresAtMs. */
 const accountCooldowns = new Map<string, number>();
 
@@ -89,10 +92,12 @@ function setAccountCooldown(username: string, bucket: string, expiresAtMs: numbe
   }
 }
 
-function buildAccountQueue(bucket: string): TwitterCredentials[] | null {
+function buildAccountQueue(bucket: string, activeOnly: boolean): TwitterCredentials[] | null {
   const rt = getTwitterProxyRuntime();
   if (!rt.getShuffledTwitterAccounts) return null;
-  const all = rt.getShuffledTwitterAccounts();
+  const accounts = rt.getShuffledTwitterAccounts();
+  if (!activeOnly && accounts.length === 0) return null;
+  const all = activeOnly ? accounts.filter(account => !account.suspended) : accounts;
   if (all.length <= 1) return all;
   const now = Date.now();
   const healthy: TwitterCredentials[] = [];
@@ -183,12 +188,31 @@ export async function proxyTwitterJson(
   const transactionIdRequired = requiresTransactionId(apiUrl);
   let transactionIdFailed = false;
 
-  const accountQueue = buildAccountQueue(endpointBucket);
+  const activeOnly = ACTIVE_ACCOUNT_REQUIRED.has(endpointBucket);
+  const accountQueue = buildAccountQueue(endpointBucket, activeOnly);
   let queueIndex = 0;
+
+  function nextAccount(): TwitterCredentials | undefined {
+    if (accountQueue) {
+      return accountQueue.length ? accountQueue[queueIndex++ % accountQueue.length] : undefined;
+    }
+    // Runtimes that only expose random selection cannot enumerate the eligible pool.
+    const rt = getTwitterProxyRuntime();
+    for (let i = 0; i < maxAttempts; i++) {
+      const account = rt.getRandomTwitterAccount();
+      if (!activeOnly || !account.suspended) return account;
+    }
+    return undefined;
+  }
 
   do {
     errors = false;
     rawText = undefined;
+
+    const account = nextAccount();
+    if (!account) {
+      return { ok: false, response: jsonError('No eligible Twitter account available', 503) };
+    }
 
     // Sent on every request. Most paths fail open and go out without it; paths that
     // require it count a generation failure as a failed attempt and retry with a
@@ -204,10 +228,7 @@ export async function proxyTwitterJson(
       headers.set('x-client-transaction-id', transactionId);
     }
 
-    const { authToken, csrfToken, username } =
-      accountQueue && accountQueue.length > 0
-        ? accountQueue[queueIndex++ % accountQueue.length]!
-        : getTwitterProxyRuntime().getRandomTwitterAccount();
+    const { authToken, csrfToken, username } = account;
     const authValid = typeof authToken === 'string' && authToken.trim().length > 0;
     const csrfValid = !graphql || (typeof csrfToken === 'string' && csrfToken.trim().length > 0);
 

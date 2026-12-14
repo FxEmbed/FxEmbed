@@ -33,6 +33,7 @@ const X_WEB_FIXTURES: Record<string, string> = {
 
 const TWEET_PATH = '/graphql/abc/TweetResultByRestId?variables=%7B%7D';
 const SEARCH_PATH = '/graphql/abc/SearchTimeline?variables=%7B%7D';
+const GROK_PATH = '/2/grok/translation.json';
 
 type ApiCall = { url: string; transactionId: string | null };
 
@@ -152,12 +153,19 @@ describe('proxy x-client-transaction-id', () => {
     await expect(getClientTransaction()).rejects.toThrow('recent failure');
   });
 
+  const accounts = ['first', 'second'].map(username => ({
+    username,
+    authToken: username,
+    csrfToken: 'csrf'
+  }));
+  const suspended = {
+    username: 'suspended',
+    authToken: 'suspended',
+    csrfToken: 'csrf',
+    suspended: true
+  };
+
   function serveAccountQueue(...responses: Response[]) {
-    const accounts = ['first', 'second'].map(username => ({
-      username,
-      authToken: username,
-      csrfToken: 'csrf'
-    }));
     twitterRuntime.getTwitterProxyRuntime().getShuffledTwitterAccounts = () => accounts;
     const order: string[] = [];
     serve({
@@ -169,6 +177,46 @@ describe('proxy x-client-transaction-id', () => {
     });
     return order;
   }
+
+  test('skips suspended accounts for Grok retries but keeps them available for reads', async () => {
+    const order = serveAccountQueue(Response.json({}));
+    twitterRuntime.getTwitterProxyRuntime().getShuffledTwitterAccounts = () => [
+      suspended,
+      accounts[0]!,
+      suspended,
+      { ...accounts[1]!, suspended: false }
+    ];
+
+    expect((await proxy(GROK_PATH)).status).toBe(200);
+    expect((await proxy(TWEET_PATH)).status).toBe(200);
+    expect(order).toEqual(['first', 'second', 'suspended']);
+  });
+
+  test('skips Grok without a random fallback when the entire queue is suspended', async () => {
+    const rt = twitterRuntime.getTwitterProxyRuntime();
+    rt.getShuffledTwitterAccounts = () => [suspended];
+    const random = vi.spyOn(rt, 'getRandomTwitterAccount');
+    const { apiCalls, homeFetches } = serve({ xWeb: false });
+
+    expect((await proxy(GROK_PATH)).status).toBe(503);
+    expect(random).not.toHaveBeenCalled();
+    expect(apiCalls).toHaveLength(0);
+    expect(homeFetches()).toBe(0);
+  });
+
+  test('also excludes suspended accounts when only random selection is available', async () => {
+    const rt = twitterRuntime.getTwitterProxyRuntime();
+    const random = vi.spyOn(rt, 'getRandomTwitterAccount').mockReturnValue(suspended);
+    const { apiCalls } = serve({ xWeb: false });
+
+    expect((await proxy(GROK_PATH)).status).toBe(503);
+    expect(apiCalls).toHaveLength(0);
+    expect((await proxy(TWEET_PATH)).status).toBe(200);
+
+    random.mockReturnValueOnce(suspended).mockReturnValueOnce(accounts[0]!);
+    expect((await proxy(GROK_PATH)).status).toBe(200);
+    expect(apiCalls).toHaveLength(2);
+  });
 
   test.each([{}, { errors: [{ code: 29 }] }])(
     'retries content failures without cooling down the account (%j)',
