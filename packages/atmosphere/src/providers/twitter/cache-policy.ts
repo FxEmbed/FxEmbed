@@ -24,6 +24,11 @@ export const TwitterCacheTTL = {
   status: 60,
   /** A conversation or thread page (TweetDetail / ConversationTimeline). */
   conversation: 60,
+  /**
+   * First page of a conversation ranked by recency. Kept short so new replies to an active post
+   * show up quickly, while concurrent readers still share one upstream request.
+   */
+  conversationLatest: 5,
   /** Profile timelines: posts, replies, media, articles. Kept short for bots polling with `since`. */
   timeline: 30,
   /** Followers / following pages. */
