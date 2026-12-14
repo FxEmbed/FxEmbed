@@ -228,6 +228,117 @@ describe('proxy x-client-transaction-id', () => {
     }
   );
 
+  function tempSuspensionResponse(): Response {
+    return Response.json({
+      data: {},
+      errors: [
+        {
+          code: 64,
+          message: 'Your account is suspended and is not permitted to access this feature.'
+        }
+      ]
+    });
+  }
+
+  function servePool(
+    pool: { username: string; authToken: string; csrfToken: string; suspended?: boolean }[],
+    ...responses: Response[]
+  ) {
+    twitterRuntime.getTwitterProxyRuntime().getShuffledTwitterAccounts = () => pool;
+    const order: string[] = [];
+    serve({
+      xWeb: false,
+      respond(request) {
+        order.push(request.headers.get('cookie')!.match(/auth_token=([^;]+)/)![1]!);
+        return responses.shift() ?? Response.json({ data: true });
+      }
+    });
+    return order;
+  }
+
+  test('still uses a suspended account before three temporary suspensions', async () => {
+    const order = servePool(
+      [
+        { username: 'a', authToken: 'a', csrfToken: 'csrf' },
+        { username: 'b', authToken: 'b', csrfToken: 'csrf' },
+        { username: 's', authToken: 's', csrfToken: 'csrf', suspended: true }
+      ],
+      tempSuspensionResponse(),
+      tempSuspensionResponse(),
+      Response.json({ data: { ok: true } })
+    );
+
+    expect((await proxy(TWEET_PATH)).status).toBe(200);
+    expect(order).toEqual(['a', 'b', 's']);
+  });
+
+  test('after three temporary suspensions, skips accounts marked suspended', async () => {
+    const order = servePool(
+      [
+        { username: 's1', authToken: 's1', csrfToken: 'csrf', suspended: true },
+        { username: 's2', authToken: 's2', csrfToken: 'csrf', suspended: true },
+        { username: 'ok', authToken: 'ok', csrfToken: 'csrf' },
+        { username: 's3', authToken: 's3', csrfToken: 'csrf', suspended: true },
+        { username: 'good', authToken: 'good', csrfToken: 'csrf' }
+      ],
+      tempSuspensionResponse(),
+      tempSuspensionResponse(),
+      tempSuspensionResponse()
+    );
+
+    expect((await proxy(TWEET_PATH)).status).toBe(200);
+    expect(order).toEqual(['s1', 's2', 'ok', 'good']);
+  });
+
+  test('returns 503 when three temporary suspensions leave only suspended accounts', async () => {
+    const order = servePool(
+      ['s1', 's2', 's3', 's4'].map(username => ({
+        username,
+        authToken: username,
+        csrfToken: 'csrf',
+        suspended: true
+      })),
+      tempSuspensionResponse(),
+      tempSuspensionResponse(),
+      tempSuspensionResponse(),
+      tempSuspensionResponse()
+    );
+
+    expect((await proxy(TWEET_PATH)).status).toBe(503);
+    expect(order).toEqual(['s1', 's2', 's3']);
+  });
+
+  test('after three temporary suspensions, random selection skips suspended accounts', async () => {
+    const rt = twitterRuntime.getTwitterProxyRuntime();
+    const suspendedAccount = {
+      username: 's',
+      authToken: 's',
+      csrfToken: 'csrf',
+      suspended: true
+    };
+    const good = { username: 'good', authToken: 'good', csrfToken: 'csrf' };
+    const picks = [
+      { ...suspendedAccount, username: 's1', authToken: 's1' },
+      { ...suspendedAccount, username: 's2', authToken: 's2' },
+      { ...suspendedAccount, username: 's3', authToken: 's3' },
+      suspendedAccount,
+      good
+    ];
+    rt.getRandomTwitterAccount = () => picks.shift() ?? good;
+    const order: string[] = [];
+    serve({
+      xWeb: false,
+      respond(request) {
+        const token = request.headers.get('cookie')!.match(/auth_token=([^;]+)/)![1]!;
+        order.push(token);
+        return token === 'good' ? Response.json({ data: { ok: true } }) : tempSuspensionResponse();
+      }
+    });
+
+    expect((await proxy(TWEET_PATH)).status).toBe(200);
+    expect(order).toEqual(['s1', 's2', 's3', 'good']);
+  });
+
   test('rotates past a temporary suspension without alerting Discord', async () => {
     const webhook = 'https://discord.test/api/webhooks/temp-suspend';
     // `data` is present, so this must rotate because of the error rule rather than the

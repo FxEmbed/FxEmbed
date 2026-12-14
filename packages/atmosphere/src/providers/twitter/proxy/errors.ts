@@ -33,6 +33,17 @@ function firstErrorMessageIncludes(json: unknown, substr: string): boolean {
   return typeof m === 'string' && m.includes(substr);
 }
 
+const TEMPORARY_SUSPENSION_MESSAGE =
+  'Your account is suspended and is not permitted to access this feature.';
+
+/** Twitter's short-lived suspension on the account that made the request. */
+export function isTemporaryAccountSuspension(json: unknown): boolean {
+  return (
+    firstErrorEntry(json)?.code === 64 &&
+    firstErrorMessageIncludes(json, TEMPORARY_SUSPENSION_MESSAGE)
+  );
+}
+
 /**
  * True when none of the usual success payload fields are present (same checks as the proxy handler).
  * Used so we do not `ignore` API errors when no tweet/user/data was returned.
@@ -232,12 +243,7 @@ const ERROR_RULES: ErrorRule[] = [
     log: 'SearchTimeline unknown request cursor (expected client error)'
   },
   {
-    match: ({ json }) =>
-      firstErrorEntry(json)?.code === 64 &&
-      firstErrorMessageIncludes(
-        json,
-        'Your account is suspended and is not permitted to access this feature.'
-      ),
+    match: ({ json }) => isTemporaryAccountSuspension(json),
     disposition: 'retry',
     alert: false,
     log: 'Temporary account suspension; trying the next account'

@@ -6,6 +6,7 @@ import { requiresTransactionId } from './allowlist.js';
 import {
   classifyAPIErrors,
   isSearchTimelineClientErrorResponse,
+  isTemporaryAccountSuspension,
   isTwitterAccountError,
   jsonError,
   jsonHasTruthyErrorsProperty,
@@ -16,6 +17,8 @@ import type { ProxyEnv, TwitterCredentials } from '../../../types/proxy-credenti
 
 const redactUsername = false;
 const maxAttempts = 9;
+/** After this many temporary suspensions in one request, only use accounts not marked suspended. */
+const TEMP_SUSPENSIONS_BEFORE_ACTIVE_ACCOUNT = 3;
 const MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 const ERROR_COOLDOWN_MS = 60_000;
 
@@ -193,16 +196,26 @@ export async function proxyTwitterJson(
   const activeOnly = ACTIVE_ACCOUNT_REQUIRED.has(endpointBucket);
   const accountQueue = buildAccountQueue(endpointBucket, activeOnly);
   let queueIndex = 0;
+  let temporarySuspensions = 0;
+  /** Set after enough temporary suspensions so a later pick cannot land on a flagged account. */
+  let requireActiveAccount = false;
 
   function nextAccount(): TwitterCredentials | undefined {
+    const skipSuspended = activeOnly || requireActiveAccount;
     if (accountQueue) {
-      return accountQueue.length ? accountQueue[queueIndex++ % accountQueue.length] : undefined;
+      if (!accountQueue.length) return undefined;
+      const scans = skipSuspended ? accountQueue.length : 1;
+      for (let i = 0; i < scans; i++) {
+        const account = accountQueue[queueIndex++ % accountQueue.length];
+        if (account && (!skipSuspended || !account.suspended)) return account;
+      }
+      return undefined;
     }
     // Runtimes that only expose random selection cannot enumerate the eligible pool.
     const rt = getTwitterProxyRuntime();
     for (let i = 0; i < maxAttempts; i++) {
       const account = rt.getRandomTwitterAccount();
-      if (!activeOnly || !account.suspended) return account;
+      if (!skipSuspended || !account.suspended) return account;
     }
     return undefined;
   }
@@ -291,6 +304,15 @@ export async function proxyTwitterJson(
           }
           errors = outcome.action === 'retry';
           alertDiscord = outcome.action === 'retry' && outcome.alert !== false;
+          if (errors && isTemporaryAccountSuspension(json)) {
+            temporarySuspensions++;
+            if (temporarySuspensions === TEMP_SUSPENSIONS_BEFORE_ACTIVE_ACCOUNT) {
+              requireActiveAccount = true;
+              console.log(
+                `${TEMP_SUSPENSIONS_BEFORE_ACTIVE_ACCOUNT} temporary suspensions; requiring an account that is not marked suspended`
+              );
+            }
+          }
           if (errors && !rateLimited && isTwitterAccountError(json)) {
             setAccountCooldown(username, endpointBucket, Date.now() + ERROR_COOLDOWN_MS);
           }
