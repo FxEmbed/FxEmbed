@@ -417,7 +417,7 @@ export const handleActivity = async (
     thread = await constructTwitterThread(
       statusId,
       false,
-      twitterBuildHostFromContext(c),
+      { ...twitterBuildHostFromContext(c), isStatusEmbed: true },
       language ?? undefined,
       false
     );

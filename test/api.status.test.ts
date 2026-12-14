@@ -218,7 +218,7 @@ test('API v2 /2/conversation preserves ranked order when the first reply needs a
     article: { article_results: { result: { title: 'First reply' } } }
   });
 
-  let articleRequested = false;
+  const operations: string[] = [];
   const result = await app.request(
     new Request('https://api.fxtwitter.com/2/conversation/20?cursor=ranked', {
       headers: botHeaders
@@ -227,13 +227,27 @@ test('API v2 /2/conversation preserves ranked order when the first reply needs a
     {
       TwitterProxy: {
         fetch: async (request: string) => {
-          const path = new URL(request).pathname;
-          if (path.endsWith('/TweetDetail') || path.endsWith('/ConversationTimeline')) {
+          const url = new URL(request);
+          operations.push(url.pathname.split('/').pop()!);
+          if (url.pathname.endsWith('/ConversationTimeline')) {
             return Response.json(page);
           }
-          if (path.endsWith('/TweetResultsByRestIds')) {
-            articleRequested = true;
-            return Response.json({ data: { tweetResult: [] } });
+          if (
+            url.pathname.endsWith('/TweetResultByRestId') &&
+            JSON.parse(url.searchParams.get('variables')!).tweetId === '21'
+          ) {
+            const result = {
+              ...items[0].item.itemContent.tweet_results.result,
+              article: {
+                article_results: {
+                  result: {
+                    title: 'First reply',
+                    content_state: { blocks: [{ text: 'Full reply' }] }
+                  }
+                }
+              }
+            };
+            return Response.json({ data: { tweetResult: { result } } });
           }
           return harness.TwitterProxy.fetch(request);
         }
@@ -241,7 +255,14 @@ test('API v2 /2/conversation preserves ranked order when the first reply needs a
     }
   );
   const body = (await result.json()) as SocialConversation;
-  expect(articleRequested).toBe(true);
+  expect(operations).toEqual([
+    'ConversationTimeline',
+    'TweetResultByRestId',
+    'TweetResultByRestId'
+  ]);
+  expect(body.replies?.[0]).toMatchObject({
+    article: { content: { blocks: [{ text: 'Full reply' }] } }
+  });
   expect(body.replies?.map(reply => reply.id)).toEqual(['21', '22']);
 });
 

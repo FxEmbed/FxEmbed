@@ -180,6 +180,22 @@ describe('X/Twitter API caching', () => {
     expect(await second.json()).toEqual(await first.json());
   });
 
+  test('the API reuses a cached embed without another upstream lookup', async () => {
+    const { env, calls } = countingHarness();
+    const embed = await app.request(
+      new Request('https://fxtwitter.com/jack/status/20', { headers: botHeaders }),
+      undefined,
+      env
+    );
+    expect(embed.status).toBe(200);
+    expect(calls).toEqual(['TweetResultsByRestIds']);
+    await flush();
+
+    const response = await apiGet('/2/status/20', env);
+    expect(await response.json()).toMatchObject({ status: { id: '20' } });
+    expect(calls).toEqual(['TweetResultsByRestIds']);
+  });
+
   test.each([
     ['the first recency page', '?ranking_mode=recency', 5],
     ['later recency pages', '?ranking_mode=recency&cursor=next-page', 60],
