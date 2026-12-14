@@ -280,7 +280,8 @@ export async function proxyTwitterJson(
       const decodedBody = extractJsonObject(rawBody);
 
       const rateLimitRemaining = response.headers.get('x-rate-limit-remaining');
-      console.log(`Rate limit remaining for account: ${rateLimitRemaining ?? 'N/A'}`);
+      const rateLimitLimit = response.headers.get('x-rate-limit-limit');
+      console.log(`Rate limit remaining for account: ${rateLimitRemaining ?? 'N/A'} of ${rateLimitLimit ?? 'N/A'} `);
       const rateLimitReset = response.headers.get('x-rate-limit-reset');
       const rateLimitResetDate = new Date(Number(rateLimitReset ?? '0') * 1000);
       console.log(`Rate limit reset for account: ${rateLimitResetDate}`);
