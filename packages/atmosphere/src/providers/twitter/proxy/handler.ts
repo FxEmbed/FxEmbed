@@ -16,9 +16,9 @@ import { sendDiscordAlert } from './discord.js';
 import type { ProxyEnv, TwitterCredentials } from '../../../types/proxy-credentials.js';
 
 const redactUsername = false;
-const maxAttempts = 9;
+const maxAttempts = 16;
 /** After this many temporary suspensions in one request, only use accounts not marked suspended. */
-const TEMP_SUSPENSIONS_BEFORE_ACTIVE_ACCOUNT = 3;
+const TEMP_SUSPENSIONS_BEFORE_ACTIVE_ACCOUNT = 5;
 const MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 const ERROR_COOLDOWN_MS = 60_000;
 
@@ -298,7 +298,9 @@ export async function proxyTwitterJson(
           jsonHasTruthyErrorsProperty(json) ||
           decodedBody.includes('"reason":"NsfwViewerIsUnderage"')
         ) {
-          const outcome = classifyAPIErrors(json, decodedBody, response.status);
+          const outcome = classifyAPIErrors(json, decodedBody, response.status, {
+            accountSuspended: Boolean(account.suspended)
+          });
           if (outcome.action === 'respond') {
             return { ok: false, response: outcome.response };
           }

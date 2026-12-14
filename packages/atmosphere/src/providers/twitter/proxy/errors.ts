@@ -91,7 +91,17 @@ export type ClassifyOutcome =
   /** `alert: false` still rotates to the next account, but does not page Discord. */
   | { action: 'retry'; alert?: false };
 
-type RuleContext = { json: unknown; body: string; httpStatus: number };
+export type ClassifyAPIErrorOptions = {
+  /** Whether the credential used for this request is already marked `suspended` in the store. */
+  accountSuspended?: boolean;
+};
+
+type RuleContext = {
+  json: unknown;
+  body: string;
+  httpStatus: number;
+  accountSuspended: boolean;
+};
 
 type ErrorRule =
   | { match: (ctx: RuleContext) => boolean; log: string; disposition: 'ignore' }
@@ -99,8 +109,8 @@ type ErrorRule =
       match: (ctx: RuleContext) => boolean;
       log: string;
       disposition: 'retry';
-      /** When false, rotate accounts without sending the exception Discord webhook. */
-      alert?: boolean;
+      /** When false (or returning false), rotate accounts without sending the exception Discord webhook. */
+      alert?: boolean | ((ctx: RuleContext) => boolean);
     }
   | {
       match: (ctx: RuleContext) => boolean;
@@ -245,7 +255,7 @@ const ERROR_RULES: ErrorRule[] = [
   {
     match: ({ json }) => isTemporaryAccountSuspension(json),
     disposition: 'retry',
-    alert: false,
+    alert: ({ accountSuspended }) => !accountSuspended,
     log: 'Temporary account suspension; trying the next account'
   }
 ];
@@ -269,9 +279,15 @@ export function applyNsfwViewerErrorPatch(json: unknown): void {
 export function classifyAPIErrors(
   json: unknown,
   decodedBody: string,
-  httpStatus: number
+  httpStatus: number,
+  options: ClassifyAPIErrorOptions = {}
 ): ClassifyOutcome {
-  const ctx: RuleContext = { json, body: decodedBody, httpStatus };
+  const ctx: RuleContext = {
+    json,
+    body: decodedBody,
+    httpStatus,
+    accountSuspended: Boolean(options.accountSuspended)
+  };
   const hasNsfw = decodedBody.includes('"reason":"NsfwViewerIsUnderage"');
   if (!(jsonHasTruthyErrorsProperty(json) || hasNsfw)) {
     return { action: 'ignore' };
@@ -295,7 +311,9 @@ export function classifyAPIErrors(
         };
       }
       if (rule.disposition === 'retry') {
-        return rule.alert === false ? { action: 'retry', alert: false } : { action: 'retry' };
+        const shouldAlert =
+          typeof rule.alert === 'function' ? rule.alert(ctx) : rule.alert !== false;
+        return shouldAlert ? { action: 'retry' } : { action: 'retry', alert: false };
       }
       return { action: 'ignore' };
     }

@@ -71,10 +71,27 @@ const temporarySuspension = {
   ]
 };
 
-test('classifyAPIErrors rotates a temporary suspension without a Discord alert', () => {
-  expect(classifyAPIErrors(temporarySuspension, JSON.stringify(temporarySuspension), 200)).toEqual({
+test('classifyAPIErrors rotates a temporary suspension without a Discord alert when account is marked suspended', () => {
+  expect(
+    classifyAPIErrors(temporarySuspension, JSON.stringify(temporarySuspension), 200, {
+      accountSuspended: true
+    })
+  ).toEqual({
     action: 'retry',
     alert: false
+  });
+});
+
+test('classifyAPIErrors alerts Discord on a temporary suspension when account is not marked suspended', () => {
+  expect(classifyAPIErrors(temporarySuspension, JSON.stringify(temporarySuspension), 200)).toEqual({
+    action: 'retry'
+  });
+  expect(
+    classifyAPIErrors(temporarySuspension, JSON.stringify(temporarySuspension), 200, {
+      accountSuspended: false
+    })
+  ).toEqual({
+    action: 'retry'
   });
 });
 

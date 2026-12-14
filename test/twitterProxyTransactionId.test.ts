@@ -339,20 +339,36 @@ describe('proxy x-client-transaction-id', () => {
     expect(order).toEqual(['s1', 's2', 's3', 'good']);
   });
 
-  test('rotates past a temporary suspension without alerting Discord', async () => {
+  test('rotates past a temporary suspension without alerting Discord when account is marked suspended', async () => {
     const webhook = 'https://discord.test/api/webhooks/temp-suspend';
     // `data` is present, so this must rotate because of the error rule rather than the
     // empty-body fallback, and the suspended account stays cooled down afterward.
+    const order = servePool(
+      [suspended, accounts[1]!],
+      tempSuspensionResponse(),
+      Response.json({ data: { ok: true } })
+    );
+
+    const response = await proxyTwitterRequest(new Request(`https://proxy.invalid${TWEET_PATH}`), {
+      EXCEPTION_DISCORD_WEBHOOK: webhook
+    });
+    await proxy(TWEET_PATH);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: { ok: true } });
+    expect(order).toEqual(['suspended', 'second', 'second']);
+    const webhookCalls = vi.mocked(fetch).mock.calls.filter(call => {
+      const input = call[0];
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith(webhook);
+    });
+    expect(webhookCalls).toHaveLength(0);
+  });
+
+  test('alerts Discord on a temporary suspension when account is not marked suspended', async () => {
+    const webhook = 'https://discord.test/api/webhooks/temp-suspend-unmarked';
     const order = serveAccountQueue(
-      Response.json({
-        data: {},
-        errors: [
-          {
-            code: 64,
-            message: 'Your account is suspended and is not permitted to access this feature.'
-          }
-        ]
-      }),
+      tempSuspensionResponse(),
       Response.json({ data: { ok: true } })
     );
 
@@ -369,7 +385,7 @@ describe('proxy x-client-transaction-id', () => {
       const url = input instanceof Request ? input.url : String(input);
       return url.startsWith(webhook);
     });
-    expect(webhookCalls).toHaveLength(0);
+    expect(webhookCalls).toHaveLength(1);
   });
 
   test('still alerts Discord when rotating for other account errors', async () => {
