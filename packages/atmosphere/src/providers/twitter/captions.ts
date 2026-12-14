@@ -75,6 +75,14 @@ export const parseSubtitleTracks = (masterPlaylist: string, masterUrl: string): 
   return tracks;
 };
 
+/** Does the master playlist list any subtitle track at all, readable or not? */
+const listsSubtitles = (masterPlaylist: string): boolean =>
+  masterPlaylist.split(/\r?\n/).some(line => {
+    if (!line.startsWith('#EXT-X-MEDIA:')) return false;
+    const attributes = parseHlsAttributes(line.slice('#EXT-X-MEDIA:'.length));
+    return attributes.TYPE === 'SUBTITLES' && Boolean(attributes.URI);
+  });
+
 /** The WebVTT segment URLs of a subtitle playlist, absolute and in order (malformed ones skipped). */
 export const parseSegmentUrls = (subtitlePlaylist: string, playlistUrl: string): string[] =>
   subtitlePlaylist
@@ -108,7 +116,8 @@ export const fetchVideoCaptions = async (
   const playlist = await fetcher(master.url);
   if (!playlist) return null;
   const tracks = parseSubtitleTracks(playlist, master.url).slice(0, MAX_TRACKS_PER_VIDEO);
-  if (tracks.length === 0) return [];
+  // none readable: a playlist listing only malformed tracks is "unknown", not "no captions"
+  if (tracks.length === 0) return listsSubtitles(playlist) ? null : [];
   const captions = await Promise.all(
     tracks.map(async (track): Promise<APIVideoCaption | null> => {
       const trackPlaylist = await fetcher(track.playlist_url);

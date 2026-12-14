@@ -132,6 +132,10 @@ test('malformed playlist entries are skipped, the valid tracks kept', async () =
   const { fetcher } = fakeFetcher({ [MASTER_URL]: master, [EN_TRACK]: segments });
   const captions = await fetchVideoCaptions(video('1111'), fetcher);
   expect(captions?.map(c => c.language)).toEqual(['en']);
+  // every listed track malformed: unknown, so no captions field, rather than "none"
+  const onlyBad = MASTER_PLAYLIST.replace(/URI="\/amplify_video\/1111\/pl\/s[01]\/[A-Za-z]+\.m3u8"/g, 'URI="http://["');
+  expect(parseSubtitleTracks(onlyBad, MASTER_URL)).toEqual([]);
+  expect(await fetchVideoCaptions(video('1111'), fakeFetcher({ [MASTER_URL]: onlyBad }).fetcher)).toBeNull();
 });
 
 test('tracks fetched per video are bounded', async () => {
