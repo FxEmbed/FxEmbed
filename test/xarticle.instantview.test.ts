@@ -125,3 +125,43 @@ test('an empty article title falls back to the author heading and OG label', () 
   expect(text).toContain('<h1>Yifan Xu (@yifanxu_ephai)</h1>');
   expect(text).not.toContain('<h2>Yifan Xu (@yifanxu_ephai)</h2>');
 });
+
+test('article Instant View links point at their destinations, adding https to bare domains', () => {
+  const text = 'Visit LateCheckout.Agency or https://example.org/a?b=1 or not a link';
+  const linked = {
+    ...status,
+    article: {
+      ...status.article!,
+      content: {
+        blocks: [
+          {
+            key: 'links',
+            data: {
+              urls: [
+                { fromIndex: 6, toIndex: 25, text: 'LateCheckout.Agency' },
+                { fromIndex: 29, toIndex: 53, text: 'https://example.org/a?b=1' }
+              ]
+            },
+            entityRanges: [],
+            inlineStyleRanges: [],
+            text,
+            type: 'unstyled'
+          }
+        ],
+        entityMap: []
+      }
+    }
+  } as APITwitterStatus;
+
+  const { text: html } = renderInstantView({
+    context: new Request('https://fxtwitter.com/yifanxu_ephai/status/2125852583998742662') as never,
+    status: linked,
+    thread: { thread: [linked], author: linked.author } as never,
+    userAgent: 'TelegramBot (like TwitterBot)',
+    targetLanguage: 'en'
+  });
+
+  expect(html).toContain('href="https://LateCheckout.Agency"');
+  expect(html).toContain('href="https://example.org/a?b=1"');
+  expect(html).not.toContain('/2/hit');
+});

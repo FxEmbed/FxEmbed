@@ -124,6 +124,16 @@ export const wrapForeignLinks = (url: string, apiHost: string): string => {
   return unwrap ? `https://${apiHost}/2/hit?url=${encodeURIComponent(url)}` : url;
 };
 
+/**
+ * X keeps scheme-less link text such as `example.com` as the URL entity value.
+ * Treat a value shaped like a host name as an https URL so it can be opened and redirected.
+ */
+export const normalizeLinkHref = (url: string): string => {
+  if (/^[a-z][a-z\d+.-]*:/i.test(url)) return url;
+  const bareHost = /^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i;
+  return bareHost.test(url) ? `https://${url}` : url;
+};
+
 export const isParamTruthy = (param: string | undefined) => {
   if (typeof param !== 'string') {
     return false;
