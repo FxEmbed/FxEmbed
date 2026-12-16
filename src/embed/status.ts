@@ -8,6 +8,7 @@ import {
   formatImageUrl,
   formatReplyingToAuthorLabel,
   sanitizeText,
+  startsWithMention,
   truncateWithEllipsis
 } from '../helpers/utils';
 import { proxyTwitterPostPhotoUrl, shouldProxyTelegramPbsPhotos } from '../helpers/pbsProxy';
@@ -741,8 +742,9 @@ export const handleStatus = async (
     newText += `\n${quoteText}`;
   }
 
-  if (!isDiscord && status.replying_to) {
-    newText = `↩ ${formatReplyingToAuthorLabel(status.replying_to)}<br>${newText}`;
+  const replyTarget = startsWithMention(status.text) ? null : status.replying_to;
+  if (!isDiscord && replyTarget) {
+    newText = `↩ ${formatReplyingToAuthorLabel(replyTarget)}<br>${newText}`;
   }
 
   const avatar = status.author.avatar_url;
@@ -841,15 +843,8 @@ export const handleStatus = async (
     }
   }
 
-  /* Special reply handling if authorText is not overriden */
-  if (status.replying_to && authorText === Strings.DEFAULT_AUTHOR_TEXT) {
-    authorText = `↪ ${i18next.t('replyingTo').format({ screen_name: status.replying_to.screen_name })}`;
-    /* We'll assume it's a thread if it's a reply to themselves */
-  } else if (
-    status.replying_to?.screen_name === status.author.screen_name &&
-    authorText === Strings.DEFAULT_AUTHOR_TEXT
-  ) {
-    authorText = `↪ ${i18next.t('threadPartHeader').format({ screen_name: status.author.screen_name })}`;
+  if (replyTarget && authorText === Strings.DEFAULT_AUTHOR_TEXT) {
+    authorText = `↪ ${i18next.t('replyingTo').format({ screen_name: replyTarget.screen_name })}`;
   }
 
   if (!flags.gallery) {

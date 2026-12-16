@@ -24,6 +24,8 @@ export const unescapeText = (text: string) => {
   return text.replace(UNESCAPE_RE, ent => UNESCAPE_MAP[ent]!);
 };
 
+export const startsWithMention = (text: string): boolean => text.trimStart().startsWith('@');
+
 export const formatReplyingToAuthorLabel = (replyingTo: {
   display_name?: string;
   screen_name: string;

@@ -9,7 +9,7 @@ import { Constants } from '../constants';
 import { getActivitySocialProof } from '../helpers/socialproof';
 import i18next from 'i18next';
 import { ensureI18nLanguage } from '../helpers/i18n';
-import { escapeRegex } from '../helpers/utils';
+import { escapeRegex, startsWithMention } from '../helpers/utils';
 import { decodeSnowcode } from '../helpers/snowcode';
 import { Experiment, experimentCheck } from '../experiments';
 import { Context } from 'hono';
@@ -188,7 +188,7 @@ const getStatusText = (status: APIStatus): StatusTextResult => {
       })}</b><br>︀<br>${formatStatus(quoteText, status.quote)}</blockquote>`;
     }
   }
-  if (status.replying_to) {
+  if (status.replying_to && !startsWithMention(status.text)) {
     text = `<sub>↩ <a href="${status.replying_to.profile_url}" class="u-url mention">${status.replying_to.display_name ?? ''} (@${status.replying_to.screen_name})</a></sub><br>${text}`;
   }
   if (status.poll) {

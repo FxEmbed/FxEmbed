@@ -13,7 +13,7 @@ import {
   markdownLink
 } from '../helpers/markdown';
 import { isTombstone } from '../helpers/tombstone';
-import { formatNumber, truncateWithEllipsis } from '../helpers/utils';
+import { formatNumber, startsWithMention, truncateWithEllipsis } from '../helpers/utils';
 import type { APIStatusTombstone, APITwitterStatus } from '../realms/api/schemas';
 import type { APIStatus } from '../types/apiStatus';
 import type { InputFlags } from '../types/types';
@@ -220,7 +220,7 @@ const authorHeader = (status: APIStatus): string => {
   if (author.screen_name) {
     lines.push(`-# @${escapeMarkdown(author.screen_name)}`);
   }
-  if (status.replying_to) {
+  if (status.replying_to && !startsWithMention(status.text)) {
     const { replying_to } = status;
     const label =
       replying_to.screen_name === author.screen_name
