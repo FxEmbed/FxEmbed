@@ -10,6 +10,7 @@ export type TwitterCredentials = {
   authToken: string;
   csrfToken: string;
   username: string;
+  suspended?: boolean;
 };
 
 /**

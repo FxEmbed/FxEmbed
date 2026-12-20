@@ -21,6 +21,8 @@
  *    never the primary path, and never the basis for a new endpoint.
  */
 
+import { chromeDesktopUserAgent } from '../../helpers/user-agent.js';
+
 /** Public web origin; source for SSR pages, embeds and oEmbed. */
 export const TIKTOK_WEB_HOST = 'https://www.tiktok.com';
 
@@ -94,9 +96,7 @@ export const TIKTOK_API_PATHS = {
 } as const;
 
 /** Browser `User-Agent` for the public web surfaces. TikTok 403s known crawler UAs. */
-export const TIKTOK_WEB_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
-  'Chrome/131.0.0.0 Safari/537.36';
+export const TIKTOK_WEB_UA = chromeDesktopUserAgent;
 
 /** Cookies worth forwarding to the video proxy; `tt_chain_token` is the one the CDN checks. */
 export const TIKTOK_PROXY_COOKIES = [

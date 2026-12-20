@@ -13,6 +13,7 @@ import {
   UserTweetsQuery
 } from './graphql/queries.js';
 import { graphQLOrchestrator } from './graphql/orchestrator.js';
+import { TwitterCacheTTL } from './cache-policy.js';
 import {
   getFollowersFollowingInstructions,
   getProfileArticlesTimelineInstructions,
@@ -30,7 +31,9 @@ import { buildLanguageHeaders } from '../../helpers/language.js';
 import { isTombstone } from '../../helpers/tombstone.js';
 import {
   convertToApiUser,
+  dropScreenNameMapping,
   getTwitterUserRestIdByScreenName,
+  invalidateStaleScreenNameMapping,
   type ProfileHandleOrId
 } from './profile.js';
 import {
@@ -68,6 +71,7 @@ export const profileStatusesAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'tweets',
+      cache: { namespace: 'timeline:statuses', ttl: TwitterCacheTTL.timeline },
       required: true,
       headers: buildLanguageHeaders(language),
       methods: withReplies
@@ -108,13 +112,18 @@ export const profileStatusesAPI = async (
     }
   ]);
 
+  /* The id may have come from the long-lived screen name → id cache, so check it still fits */
+  const screenName = handleOrId.type === 'screenName' ? handleOrId.value : null;
+
   if (!results.tweets?.success) {
     console.error('Profile statuses timeline request failed', results.tweets?.error);
+    if (screenName) dropScreenNameMapping(host, screenName);
     return { code: 500, results: [], cursor: { top: null, bottom: null } };
   }
 
   const instructions = getProfileStatusesTimelineInstructions(results.tweets.data);
   if (!instructions) {
+    if (screenName) dropScreenNameMapping(host, screenName);
     return { code: 404, results: [], cursor: { top: null, bottom: null } };
   }
 
@@ -174,6 +183,19 @@ export const profileStatusesAPI = async (
       )
     ).filter((x): x is TimelineEntryTwitter => x !== null);
 
+    if (screenName) {
+      invalidateStaleScreenNameMapping(
+        host,
+        screenName,
+        userId,
+        builtResults.flatMap(entry =>
+          'type' in entry && entry.type === 'thread'
+            ? (entry.statuses as APITwitterStatus[]).map(st => st.author)
+            : [(entry as APITwitterStatus).author]
+        )
+      );
+    }
+
     return {
       code: 200,
       results: builtResults,
@@ -201,6 +223,15 @@ export const profileStatusesAPI = async (
     (s): s is APITwitterStatus => s !== null && !isTombstone(s) && !(s as FetchResults)?.status
   );
 
+  if (screenName) {
+    invalidateStaleScreenNameMapping(
+      host,
+      screenName,
+      userId,
+      builtStatuses.map(st => st.author)
+    );
+  }
+
   return {
     code: 200,
     results: builtStatuses,
@@ -211,6 +242,15 @@ export const profileStatusesAPI = async (
   };
 };
 
+/**
+ * The media tab timeline mixes replies in with the author's own posts; `in_reply_to_status_id_str`
+ * is the same marker the processor uses to populate `replying_to`.
+ */
+const isReplyStatus = (status: GraphQLTwitterStatus): boolean =>
+  Boolean(
+    status.legacy?.in_reply_to_status_id_str || status.tweet?.legacy?.in_reply_to_status_id_str
+  );
+
 /** Max timeline pages to merge for feeds (100 posts × ~20/slice → cap rounds). */
 const PROFILE_STATUSES_FEED_MAX_PAGES = 10;
 
@@ -220,7 +260,8 @@ const PROFILE_STATUSES_FEED_TARGET_CAP = 100;
 async function paginateAndMerge(
   fetchPage: (cursor: string | null) => Promise<APISearchResults>,
   target: number,
-  maxPages = PROFILE_STATUSES_FEED_MAX_PAGES
+  maxPages = PROFILE_STATUSES_FEED_MAX_PAGES,
+  options: { stopOnEmptyPage?: boolean } = {}
 ): Promise<APISearchResults> {
   const merged: APITwitterStatus[] = [];
   const seenIds = new Set<string>();
@@ -250,7 +291,7 @@ async function paginateAndMerge(
     anySuccessfulPage = true;
     lastCursors = page.cursor;
 
-    if (page.results.length === 0) {
+    if (options.stopOnEmptyPage !== false && page.results.length === 0) {
       break;
     }
 
@@ -327,6 +368,7 @@ export const profileArticlesAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'articles',
+      cache: { namespace: 'timeline:articles', ttl: TwitterCacheTTL.timeline },
       required: true,
       headers: buildLanguageHeaders(language),
       methods: [
@@ -389,12 +431,18 @@ export const profileArticlesAPI = async (
   };
 };
 
+/**
+ * `withReplies` is opt-out here (rather than defaulted to `false`) so the v2 JSON API keeps
+ * returning replies from the media tab; only the paginated feed wrapper asks for them to be
+ * dropped by default.
+ */
 export const profileMediaAPI = async (
   handleOrId: ProfileHandleOrId,
   count: number,
   cursor: string | null,
   host: TwitterBuildHost,
-  language?: string
+  language?: string,
+  withReplies?: boolean
 ): Promise<APISearchResults> => {
   const userId =
     handleOrId.type === 'userId'
@@ -407,6 +455,7 @@ export const profileMediaAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'media',
+      cache: { namespace: 'timeline:media', ttl: TwitterCacheTTL.timeline },
       required: true,
       headers: buildLanguageHeaders(language),
       query: UserMediaQuery,
@@ -433,9 +482,12 @@ export const profileMediaAPI = async (
   const topCursor = cursors.find(cur => cur.cursorType === 'Top')?.value ?? null;
   const bottomCursor = cursors.find(cur => cur.cursorType === 'Bottom')?.value ?? null;
 
+  const includeReplies = withReplies !== false;
+  const included = includeReplies ? statuses : statuses.filter(status => !isReplyStatus(status));
+
   const builtStatuses = (
     await Promise.all(
-      statuses.map(status =>
+      included.map(status =>
         buildAPITwitterStatus(host, status, language, null, false, false).catch(err => {
           console.error('Error building status', err);
           return null;
@@ -463,12 +515,24 @@ export const profileMediaAPIPaginated = async (
   handleOrId: ProfileHandleOrId,
   maxTotal: number,
   host: TwitterBuildHost,
+  withReplies = false,
   language?: string
 ): Promise<APISearchResults> => {
   const target = Math.min(PROFILE_STATUSES_FEED_TARGET_CAP, Math.max(1, maxTotal));
   return paginateAndMerge(
-    cursor => profileMediaAPI(handleOrId, PROFILE_STATUSES_FEED_PER_PAGE, cursor, host, language),
-    target
+    cursor =>
+      profileMediaAPI(
+        handleOrId,
+        PROFILE_STATUSES_FEED_PER_PAGE,
+        cursor,
+        host,
+        language,
+        withReplies
+      ),
+    target,
+    PROFILE_STATUSES_FEED_MAX_PAGES,
+    // Reply filtering happens per page, so an all-reply page yields nothing and must not end the walk.
+    { stopOnEmptyPage: withReplies }
   );
 };
 
@@ -533,6 +597,7 @@ const profileRelationshipListAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'list',
+      cache: { namespace: 'relationships', ttl: TwitterCacheTTL.relationships },
       required: true,
       methods,
       variables: {

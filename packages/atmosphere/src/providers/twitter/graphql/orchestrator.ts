@@ -1,6 +1,10 @@
 import { GraphQLQuery } from './request.js';
 import { graphqlRequest } from './request.js';
 import type { TwitterBuildHost } from '../build-host.js';
+import { cacheGet, cachePut } from '../../../cache/index.js';
+import { graphqlCacheKey, shouldStoreGraphQL, type GraphQLCachePolicy } from '../cache-policy.js';
+
+export type { GraphQLCachePolicy };
 
 export interface GraphQLEndpointMethod {
   name: string;
@@ -23,6 +27,8 @@ export interface GraphQLOrchestratorRequest {
   required?: boolean; // If true, failure = overall failure (default: false for supplementary)
   useElongator?: boolean;
   headers?: Record<string, string>;
+  /** Cache successful results. See {@link GraphQLCachePolicy}. */
+  cache?: GraphQLCachePolicy;
 }
 
 export interface GraphQLOrchestratorResult {
@@ -30,6 +36,8 @@ export interface GraphQLOrchestratorResult {
     success: boolean;
     data: unknown | null;
     error?: Error;
+    /** True when `data` came from the cache rather than from X. */
+    fromCache?: boolean;
   };
 }
 
@@ -144,6 +152,29 @@ const executeWithMethods = async (
 };
 
 /**
+ * Builds the cache key for an orchestrator request from everything that reaches X, unless
+ * `cache.identity` overrides it. Method names are included because each method can carry its own
+ * variables.
+ */
+const orchestratorCacheKey = (request: GraphQLOrchestratorRequest): string => {
+  const policy = request.cache!;
+  const identity =
+    policy.identity !== undefined
+      ? policy.identity
+      : {
+          v: request.variables ?? {},
+          q: request.query?.queryName,
+          m: request.methods?.map(method => [
+            method.name,
+            method.variables ?? null,
+            method.headers ?? null
+          ]),
+          h: request.headers ?? null
+        };
+  return graphqlCacheKey(policy.namespace, identity);
+};
+
+/**
  * Execute multiple GraphQL requests in parallel with support for endpoint methods
  * - Primary requests (required=true) must succeed for the function to return successfully
  * - Supplementary requests (required=false) failures are tolerated
@@ -155,6 +186,14 @@ export const graphQLOrchestrator = async (
 ): Promise<GraphQLOrchestratorResult> => {
   // Fire all requests concurrently
   const promises = requests.map(async request => {
+    const cacheKeyForRequest = request.cache ? orchestratorCacheKey(request) : null;
+    if (cacheKeyForRequest) {
+      const hit = await cacheGet<unknown>(cacheKeyForRequest);
+      if (hit !== undefined) {
+        console.log(`💾 Cache hit ${request.key} (${request.cache!.namespace})`);
+        return { key: request.key, success: true, data: hit, error: undefined, fromCache: true };
+      }
+    }
     try {
       let data: unknown;
       // Handle methods (for rate limit leveling)
@@ -185,6 +224,10 @@ export const graphQLOrchestrator = async (
         }
       } else {
         throw new Error(`Request ${request.key} must have either query+validator or methods`);
+      }
+
+      if (cacheKeyForRequest && shouldStoreGraphQL(request.cache!, data)) {
+        cachePut(host, cacheKeyForRequest, data, request.cache!.ttl);
       }
 
       return {

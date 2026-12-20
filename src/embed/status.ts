@@ -1,11 +1,16 @@
 import { Context } from 'hono';
 import { ContentfulStatusCode } from 'hono/utils/http-status';
 import i18next from 'i18next';
-import icu from 'i18next-icu';
 import { Constants } from '../constants';
 import { handleQuote } from '../helpers/quote';
 import { isTombstone, withLocalizedTombstoneMessage } from '../helpers/tombstone';
-import { formatImageUrl, formatReplyingToAuthorLabel, sanitizeText, truncateWithEllipsis } from '../helpers/utils';
+import {
+  formatImageUrl,
+  formatReplyingToAuthorLabel,
+  sanitizeText,
+  startsWithMention,
+  truncateWithEllipsis
+} from '../helpers/utils';
 import { proxyTwitterPostPhotoUrl, shouldProxyTelegramPbsPhotos } from '../helpers/pbsProxy';
 import { Strings } from '../strings';
 import { getSocialProof } from '../helpers/socialproof';
@@ -15,7 +20,7 @@ import { renderInstantView } from '../render/instantview';
 import { constructTwitterThread } from '@fxembed/atmosphere/providers/twitter/conversation';
 import { twitterBuildHostFromContext } from '../providers/twitter/build-host-adapter';
 import { Experiment, experimentCheck } from '../experiments';
-import translationResources from '../../i18n/resources';
+import { ensureI18nLanguage } from '../helpers/i18n';
 import { constructBlueskyThread } from '@fxembed/atmosphere/providers/bluesky/conversation';
 import { blueskyBuildHostFromContext } from '../providers/bluesky/build-host-adapter';
 import { DataProvider } from '../enum';
@@ -30,6 +35,17 @@ import { constructTikTokVideo } from '@fxembed/atmosphere/providers/tiktok/conve
 import { constructInstagramPost } from '@fxembed/atmosphere/providers/instagram/post';
 import { InputFlags } from '../types/types';
 import { formatRuntime } from '../helpers/runtime';
+import {
+  buildComponentEmbed,
+  getShouldUseComponentEmbed,
+  keepsClassicPlayerEmbed,
+  renderComponentEmbed
+} from './components';
+
+/* Embed pages are only ever meant to be parsed for <meta> tags; they never need to run script.
+   The component embed uses a non-executable `application/json` script block, which this allows. */
+const EMBED_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
 /**
  * Telegram's link preview plays videos inside an embed container. Instagram
@@ -136,12 +152,6 @@ export const handleStatus = async (
   }
 
   let thread: SocialThread;
-  let useLanguage = language;
-  // Only request translation for activity embed, otherwise we'll be doing it twice
-  if (!flags.noActivity && isDiscord) {
-    useLanguage = undefined;
-  }
-
   let useActivity = false;
 
   if (
@@ -157,14 +167,26 @@ export const handleStatus = async (
     useActivity = true;
   }
 
+  /* Component embeds replace the activity embed. When every post gets one, we know that before
+     fetching; otherwise it depends on the post, so fetch with the translation in case it's needed. */
+  const shouldUseComponentEmbed = getShouldUseComponentEmbed(userAgent || '', flags);
+  if (shouldUseComponentEmbed) {
+    useActivity = false;
+  }
+  /* The activity embed requests the translation itself, so only fetch it here when it's needed */
+  const fetchLanguage =
+    !shouldUseComponentEmbed && (useActivity || (!flags.noActivity && isDiscord))
+      ? undefined
+      : language;
+
   let blueskyActivityPdsOut: { pdsHostHint?: string } | undefined;
 
   if (provider === DataProvider.Twitter) {
     thread = await constructTwitterThread(
       statusId,
       fetchWithThreads,
-      twitterBuildHostFromContext(c),
-      useActivity ? undefined : useLanguage,
+      { ...twitterBuildHostFromContext(c), isStatusEmbed: !flags.api },
+      fetchLanguage,
       flags?.api ?? false
     );
   } else if (provider === DataProvider.Bluesky) {
@@ -174,7 +196,7 @@ export const handleStatus = async (
       authorHandle ?? '',
       fetchWithThreads,
       blueskyBuildHostFromContext(c),
-      useActivity ? undefined : useLanguage,
+      fetchLanguage,
       undefined,
       blueskyActivityPdsOut
     )) as SocialThread;
@@ -310,11 +332,7 @@ export const handleStatus = async (
 
   let overrideMedia: APIMedia | undefined;
 
-  await i18next.use(icu).init({
-    lng: normalizeLanguage(language ?? status.lang ?? 'en'),
-    resources: translationResources,
-    fallbackLng: 'en'
-  });
+  await ensureI18nLanguage(language ?? status.lang ?? 'en');
 
   // Check if mediaNumber exists, and if that media exists in status.media.all. If it does, we'll store overrideMedia variable
   if (mediaNumber && status.media && status.media.all && status.media.all[mediaNumber - 1]) {
@@ -335,9 +353,9 @@ export const handleStatus = async (
 
     const selectedMedia = all[(mediaNumber || 1) - 1];
     if (selectedMedia) {
-      redirectUrl = selectedMedia.url;
+      redirectUrl = selectedMedia.url ?? null;
     } else if (all.length > 0) {
-      redirectUrl = all[0].url;
+      redirectUrl = all[0].url ?? null;
     }
 
     if (redirectUrl) {
@@ -400,7 +418,8 @@ export const handleStatus = async (
 
   let authorText = getSocialProof(status as APIStatus) || Strings.DEFAULT_AUTHOR_TEXT;
   const engagementText = authorText.replace(/ {4}/g, ' ');
-  const originalSiteName = getBranding(c).name;
+  const branding = getBranding(c);
+  const originalSiteName = branding.name;
   let siteName = originalSiteName;
 
   if ((status as APITwitterStatus).article && isTelegram && useIV) {
@@ -420,6 +439,12 @@ export const handleStatus = async (
 
   let newText = status.text;
 
+  /* Author names (and handles, on some platforms) are free text chosen by the account owner,
+     so they must be escaped before being interpolated into any HTML attribute. */
+  const authorLabel = sanitizeText(
+    `${status.author.name ?? ''} (@${status.author.screen_name ?? ''})`
+  );
+
   /* Base headers included in all responses */
   const headers = [];
 
@@ -432,12 +457,36 @@ export const handleStatus = async (
   const instagramPublicStatusUrl =
     status.url || `${Constants.INSTAGRAM_ROOT}/p/${encodeURIComponent(status.id)}/`;
 
+  let componentEmbed: string | null = null;
+  if (shouldUseComponentEmbed && !keepsClassicPlayerEmbed(status as APIStatus)) {
+    const publicStatusUrls: Partial<Record<DataProvider, string>> = {
+      [DataProvider.Twitter]: twitterPublicStatusUrl,
+      [DataProvider.Bluesky]: bskyPublicStatusUrl,
+      [DataProvider.Instagram]: instagramPublicStatusUrl
+    };
+    try {
+      componentEmbed = renderComponentEmbed(
+        buildComponentEmbed({
+          context: c,
+          status: status as APIStatus,
+          publicUrl: publicStatusUrls[status.provider] ?? status.url,
+          flags,
+          mediaNumber
+        })
+      );
+      /* The component embed takes the place of the activity embed */
+      useActivity = false;
+    } catch (e) {
+      console.log('Error building component embed', e, (e as Error)?.stack);
+    }
+  }
+
   if (status.provider === DataProvider.Twitter) {
     headers.push(
       `<link rel="canonical" href="${twitterPublicStatusUrl}"/>`,
       `<meta property="og:url" content="${twitterPublicStatusUrl}"/>`,
-      `<meta property="twitter:site" content="@${status.author.screen_name}"/>`,
-      `<meta property="twitter:creator" content="@${status.author.screen_name}"/>`
+      `<meta property="twitter:site" content="@${sanitizeText(status.author.screen_name ?? '')}"/>`,
+      `<meta property="twitter:creator" content="@${sanitizeText(status.author.screen_name ?? '')}"/>`
     );
   } else if (status.provider === DataProvider.Bluesky) {
     headers.push(
@@ -452,10 +501,8 @@ export const handleStatus = async (
   }
 
   if (!flags.gallery) {
-    headers.push(`<meta property="theme-color" content="${getBranding(c).color}"/>`);
-    headers.push(
-      `<meta property="twitter:title" content="${status.author.name} (@${status.author.screen_name})"/>`
-    );
+    headers.push(`<meta property="theme-color" content="${branding.color}"/>`);
+    headers.push(`<meta property="twitter:title" content="${authorLabel}"/>`);
   }
 
   /* This little thing ensures if by some miracle our embed is loaded in a browser,
@@ -636,17 +683,19 @@ export const handleStatus = async (
       const { external } = status.media;
       authorText = newText || '';
       headers.push(
-        `<meta property="twitter:player" content="${external.url}">`,
-        `<meta property="twitter:player:width" content="${external.width}">`,
-        `<meta property="twitter:player:height" content="${external.height}">`,
+        `<meta property="twitter:player" content="${sanitizeText(external.url)}">`,
+        `<meta property="twitter:player:width" content="${Number(external.width) || 0}">`,
+        `<meta property="twitter:player:height" content="${Number(external.height) || 0}">`,
         `<meta property="og:type" content="video.other">`,
-        `<meta property="og:video:url" content="${external.url}">`,
-        `<meta property="og:video:secure_url" content="${external.url}">`,
-        `<meta property="og:video:width" content="${external.width}">`,
-        `<meta property="og:video:height" content="${external.height}">`
+        `<meta property="og:video:url" content="${sanitizeText(external.url)}">`,
+        `<meta property="og:video:secure_url" content="${sanitizeText(external.url)}">`,
+        `<meta property="og:video:width" content="${Number(external.width) || 0}">`,
+        `<meta property="og:video:height" content="${Number(external.height) || 0}">`
       );
       if (external.thumbnail_url && !status.media.photos?.length) {
-        headers.push(`<meta property="og:image" content="${external.thumbnail_url}">`);
+        headers.push(
+          `<meta property="og:image" content="${sanitizeText(external.thumbnail_url)}">`
+        );
       }
     }
   }
@@ -693,8 +742,9 @@ export const handleStatus = async (
     newText += `\n${quoteText}`;
   }
 
-  if (!isDiscord && status.replying_to) {
-    newText = `↩ ${formatReplyingToAuthorLabel(status.replying_to)}<br>${newText}`;
+  const replyTarget = startsWithMention(status.text) ? null : status.replying_to;
+  if (!isDiscord && replyTarget) {
+    newText = `↩ ${formatReplyingToAuthorLabel(replyTarget)}<br>${newText}`;
   }
 
   const avatar = status.author.avatar_url;
@@ -759,7 +809,7 @@ export const handleStatus = async (
   let text = useIV ? sanitizeText(newText).replace(/\n/g, '<br>') : sanitizeText(newText);
 
   // For article-only tweets, use article title and preview text
-  let ogTitle = `${status.author.name} (@${status.author.screen_name})`;
+  let ogTitle = authorLabel;
   if (articleOnly && twitterStatus.article && isTelegram) {
     ogTitle = sanitizeText(twitterStatus.article.title);
     text = sanitizeText(twitterStatus.article.preview_text);
@@ -781,31 +831,20 @@ export const handleStatus = async (
       `<meta property="og:description" content="${text}"/>`
     );
     if (!useActivity) {
-      headers.push(`<meta property="og:site_name" content="${siteName}"/>`);
+      headers.push(`<meta property="og:site_name" content="${sanitizeText(siteName)}"/>`);
     } else {
-      headers.push(`<meta property="og:site_name" content="${originalSiteName}"/>`);
+      headers.push(`<meta property="og:site_name" content="${sanitizeText(originalSiteName)}"/>`);
     }
   } else {
     if (isTelegram) {
-      headers.push(
-        `<meta property="og:site_name" content="${status.author.name} (@${status.author.screen_name})"/>`
-      );
+      headers.push(`<meta property="og:site_name" content="${authorLabel}"/>`);
     } else {
-      headers.push(
-        `<meta property="og:title" content="${status.author.name} (@${status.author.screen_name})"/>`
-      );
+      headers.push(`<meta property="og:title" content="${authorLabel}"/>`);
     }
   }
 
-  /* Special reply handling if authorText is not overriden */
-  if (status.replying_to && authorText === Strings.DEFAULT_AUTHOR_TEXT) {
-    authorText = `↪ ${i18next.t('replyingTo').format({ screen_name: status.replying_to.screen_name })}`;
-    /* We'll assume it's a thread if it's a reply to themselves */
-  } else if (
-    status.replying_to?.screen_name === status.author.screen_name &&
-    authorText === Strings.DEFAULT_AUTHOR_TEXT
-  ) {
-    authorText = `↪ ${i18next.t('threadPartHeader').format({ screen_name: status.author.screen_name })}`;
+  if (replyTarget && authorText === Strings.DEFAULT_AUTHOR_TEXT) {
+    authorText = `↪ ${i18next.t('replyingTo').format({ screen_name: replyTarget.screen_name })}`;
   }
 
   if (!flags.gallery) {
@@ -821,7 +860,6 @@ export const handleStatus = async (
 
     let provider = '';
     const mediaType = overrideMedia ?? (status as APITwitterStatus).media.videos?.[0]?.type;
-    const branding = getBranding(c);
 
     if (mediaType === 'gif') {
       provider = i18next.t('gifIndicator', { brandingName: branding.name });
@@ -832,7 +870,7 @@ export const handleStatus = async (
       provider = providerEngagementText;
     }
 
-    const iconSet = getBranding(c).activityIcons;
+    const iconSet = branding.activityIcons;
     const icons = Array.isArray(iconSet)
       ? iconSet[Math.floor(Math.random() * iconSet.length)]
       : iconSet;
@@ -853,13 +891,11 @@ export const handleStatus = async (
     headers.push(
       `<link rel="alternate" href="{base}/owoembed?text={text}&status={status}&author={author}{provider}" type="application/json+oembed" title="{name}">`.format(
         {
-          base: `https://${getBranding(c).domains[0]}`,
-          text: flags.gallery
-            ? status.author.name
-            : encodeURIComponent(truncateWithEllipsis(authorText, 255)),
+          base: `https://${branding.domains[0]}`,
+          text: encodeURIComponent(truncateWithEllipsis(authorText, 255)),
           status: encodeURIComponent(statusId),
           author: encodeURIComponent(status.author.screen_name || ''),
-          name: status.author.name || '',
+          name: sanitizeText(status.author.name || ''),
           provider: provider ? `&provider=${encodeURIComponent(provider)}` : ''
         }
       )
@@ -943,8 +979,18 @@ export const handleStatus = async (
     );
   }
 
+  if (componentEmbed) {
+    headers.push(componentEmbed);
+  }
+
   /* When dealing with a Tweet of unknown lang, fall back to en */
-  const lang = status.lang === null ? 'en' : status.lang || 'en';
+  /* lang comes from post metadata (e.g. Bluesky record `langs`), so only allow BCP-47-ish values */
+  const rawLang = status.lang === null ? 'en' : status.lang || 'en';
+  const lang = /^[A-Za-z0-9-]{1,35}$/.test(rawLang) ? rawLang : 'en';
+
+  /* Defense in depth: embed pages never need to run script. This also covers the case where
+     the page is served to a real browser (e.g. direct-media URLs on posts without media). */
+  c.header('content-security-policy', EMBED_CONTENT_SECURITY_POLICY);
 
   /* Finally, after all that work we return the response HTML! */
   return c.html(

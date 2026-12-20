@@ -98,7 +98,16 @@ export const APIPhotoSchema = z.object({
   width: z.number(),
   height: z.number(),
   transcode_url: z.string().optional().nullable(),
-  altText: z.string().optional()
+  altText: z.string().optional(),
+  tagged_users: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        screen_name: z.string()
+      })
+    )
+    .optional()
 });
 
 /** Same shape as `APIUser.about_account` (X “About this account” metadata). */
@@ -171,6 +180,26 @@ export const APIUserSchema = z
   })
   .openapi('APIUser');
 
+/** A caption (closed caption) track of an X video, from its HLS playlist (`?captions=1`). */
+export const APIVideoCaptionSchema = z
+  .object({
+    language: z.string().openapi({
+      description: 'Language tag of the track, e.g. `en`',
+      example: 'en'
+    }),
+    label: z.string().openapi({
+      description: 'Track name as X labels it',
+      example: 'en (auto-generated)'
+    }),
+    auto_generated: z.boolean().openapi({ description: "True for X's automatic captions" }),
+    format: z.literal('vtt'),
+    url: z.string().openapi({ description: 'WebVTT file (the first segment)' }),
+    segments: z.array(z.string()).openapi({
+      description: 'All WebVTT segments in order (one for most videos)'
+    })
+  })
+  .openapi('APIVideoCaption');
+
 export const APIVideoSchema = z.object({
   id: z.string().optional(),
   format: z.string().optional(),
@@ -183,7 +212,8 @@ export const APIVideoSchema = z.object({
   duration: z.number(),
   filesize: z.number().optional(),
   formats: z.array(APIVideoFormatSchema),
-  publisher: APIUserSchema.optional().nullable()
+  publisher: APIUserSchema.optional().nullable(),
+  captions: z.array(APIVideoCaptionSchema).optional()
 });
 
 export const APIExternalMediaSchema = z.object({
@@ -1411,6 +1441,14 @@ export const ApiQueryErrorSchema = z
   })
   .openapi('ApiQueryError');
 
+/** Returned when an endpoint is turned off on this deployment (e.g. its upstream is broken). */
+export const ApiFeatureUnavailableSchema = z
+  .object({
+    code: z.literal(503),
+    message: z.string()
+  })
+  .openapi('ApiFeatureUnavailable');
+
 export type APIFacet = z.infer<typeof APIFacetSchema>;
 export type APITranslate = z.infer<typeof APITranslateSchema>;
 export type APIPollChoice = z.infer<typeof APIPollChoiceSchema>;
@@ -1419,6 +1457,7 @@ export type APIVideoFormat = z.infer<typeof APIVideoFormatSchema>;
 export type APIMedia = z.infer<typeof APIMediaBaseSchema>;
 export type APIPhoto = z.infer<typeof APIPhotoSchema>;
 export type APIVideo = z.infer<typeof APIVideoSchema>;
+export type APIVideoCaption = z.infer<typeof APIVideoCaptionSchema>;
 export type APIExternalMedia = z.infer<typeof APIExternalMediaSchema>;
 export type APIMosaicPhoto = z.infer<typeof APIMosaicPhotoSchema>;
 export type APIBroadcast = z.infer<typeof APIBroadcastSchema>;

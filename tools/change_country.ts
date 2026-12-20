@@ -5,6 +5,7 @@
 import fs from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { chromeDesktopUserAgent, fakeChromeVersion } from '@fxembed/atmosphere/helpers/user-agent';
 import { ClientTransaction } from '@fxembed/atmosphere/providers/twitter/proxy/transaction/transaction';
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -53,9 +54,8 @@ const baseHeaders = {
   'accept-language': 'en',
   'authorization':
     'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA',
-  'sec-ch-ua': '"Chromium";v="138", "Not)A;Brand";v="24", "Google Chrome";v="138"',
-  'user-agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+  'sec-ch-ua': `"Chromium";v="${fakeChromeVersion}", "Not)A;Brand";v="24", "Google Chrome";v="${fakeChromeVersion}"`,
+  'user-agent': chromeDesktopUserAgent,
   'sec-ch-ua-mobile': '?0',
   'sec-ch-ua-platform': '"Windows"',
   'sec-fetch-dest': 'empty',

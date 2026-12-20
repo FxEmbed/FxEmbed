@@ -5,6 +5,7 @@ import {
   type TweetDetailRankingMode
 } from '@fxembed/atmosphere/providers/twitter/conversation';
 import { Constants } from '../../../constants';
+import { Experiment, experimentCheck } from '../../../experiments';
 import {
   userAPI,
   userAPIById,
@@ -12,6 +13,7 @@ import {
   profileAboutAPI
 } from '@fxembed/atmosphere/providers/twitter/profile';
 import { attachAboutAccountData } from '@fxembed/atmosphere/providers/twitter/aboutAccount';
+import { attachVideoCaptions } from '@fxembed/atmosphere/providers/twitter/captions';
 import { searchAPI, searchUsersAPI } from '@fxembed/atmosphere/providers/twitter/search';
 import {
   profileArticlesAPI,
@@ -28,7 +30,7 @@ import { twitterBuildHostFromContext } from '../../../providers/twitter/build-ho
 import { Context } from 'hono';
 import { jsonAfterNormalize, normalizeApiJsonResponse } from '../normalizeApiJsonResponse';
 import { isParamTruthy } from '../../../helpers/utils';
-import type { RouteHandler } from '@hono/zod-openapi';
+import type { RouteConfig, RouteHandler } from '@hono/zod-openapi';
 import {
   conversationV2Route,
   profileMediaV2Route,
@@ -47,9 +49,23 @@ import {
   trendsV2Route,
   typeaheadV2Route
 } from '../routes';
+import { Strings } from '../../../strings';
+
+/** Short-circuits X-search-backed routes with a 503 while the `TWITTER_SEARCH` experiment is off. */
+const twitterSearchUnavailable = <R extends RouteConfig>(c: Context) => {
+  if (experimentCheck(Experiment.TWITTER_SEARCH)) return null;
+  for (const [header, value] of Object.entries(Constants.API_RESPONSE_HEADERS)) {
+    c.header(header, value);
+  }
+  return jsonAfterNormalize<R>(c, { code: 503, message: Strings.X_SEARCH_UNAVAILABLE }, 503);
+};
 
 const shouldIncludeAboutAccount = (c: Context) => {
   return isParamTruthy(c.req.query('about_account') ?? c.req.query('aboutAccount'));
+};
+
+const shouldIncludeCaptions = (c: Context) => {
+  return isParamTruthy(c.req.query('captions'));
 };
 
 export const statusAPIRequest: RouteHandler<typeof statusV2Route> = async c => {
@@ -60,6 +76,9 @@ export const statusAPIRequest: RouteHandler<typeof statusV2Route> = async c => {
   let processedResponse = await constructTwitterThread(id, false, host, lang, undefined);
   if (processedResponse.code === 200 && shouldIncludeAboutAccount(c)) {
     processedResponse = await attachAboutAccountData(host, processedResponse);
+  }
+  if (processedResponse.code === 200 && shouldIncludeCaptions(c)) {
+    processedResponse = await attachVideoCaptions(processedResponse);
   }
 
   const { httpStatus, payload } = normalizeApiJsonResponse(
@@ -96,6 +115,8 @@ export const statusRepostsAPIRequest: RouteHandler<typeof statusRepostsV2Route> 
 };
 
 export const statusQuotesAPIRequest: RouteHandler<typeof statusQuotesV2Route> = async c => {
+  const unavailable = twitterSearchUnavailable<typeof statusQuotesV2Route>(c);
+  if (unavailable) return unavailable;
   const host = twitterBuildHostFromContext(c);
   const { id } = c.req.valid('param');
   const query = c.req.valid('query');
@@ -125,6 +146,9 @@ export const threadAPIRequest: RouteHandler<typeof threadV2Route> = async c => {
   if (processedResponse.code === 200 && shouldIncludeAboutAccount(c)) {
     processedResponse = await attachAboutAccountData(host, processedResponse);
   }
+  if (processedResponse.code === 200 && shouldIncludeCaptions(c)) {
+    processedResponse = await attachVideoCaptions(processedResponse);
+  }
 
   const { httpStatus, payload } = normalizeApiJsonResponse(
     processedResponse,
@@ -152,13 +176,16 @@ export const conversationAPIRequest: RouteHandler<typeof conversationV2Route> = 
   const rankingMode = rankingModeMap[query.ranking_mode ?? 'likes'] ?? 'Likes';
   const cursor = query.cursor ?? null;
 
-  const processedResponse = await constructTwitterConversation(
+  let processedResponse = await constructTwitterConversation(
     id,
     host,
     rankingMode,
     cursor,
     query.lang
   );
+  if (processedResponse.code === 200 && shouldIncludeCaptions(c)) {
+    processedResponse = (await attachVideoCaptions(processedResponse)) as typeof processedResponse;
+  }
   const { httpStatus, payload } = normalizeApiJsonResponse(
     processedResponse,
     [200, 400, 401, 404, 500] as const,
@@ -372,6 +399,8 @@ export const profileFollowingAPIRequest: RouteHandler<typeof profileFollowingV2R
 };
 
 export const searchAPIRequest: RouteHandler<typeof searchV2Route> = async c => {
+  const unavailable = twitterSearchUnavailable<typeof searchV2Route>(c);
+  if (unavailable) return unavailable;
   const host = twitterBuildHostFromContext(c);
   const query = c.req.valid('query');
   const q = query.q;
@@ -394,6 +423,8 @@ export const searchAPIRequest: RouteHandler<typeof searchV2Route> = async c => {
 };
 
 export const searchUsersAPIRequest: RouteHandler<typeof searchUsersV2Route> = async c => {
+  const unavailable = twitterSearchUnavailable<typeof searchUsersV2Route>(c);
+  if (unavailable) return unavailable;
   const host = twitterBuildHostFromContext(c);
   const query = c.req.valid('query');
 
@@ -436,6 +467,8 @@ export const trendsAPIRequest: RouteHandler<typeof trendsV2Route> = async c => {
 };
 
 export const typeaheadAPIRequest: RouteHandler<typeof typeaheadV2Route> = async c => {
+  const unavailable = twitterSearchUnavailable<typeof typeaheadV2Route>(c);
+  if (unavailable) return unavailable;
   const host = twitterBuildHostFromContext(c);
   const query = c.req.valid('query');
   const response = await typeaheadAPI(query.q, host, {

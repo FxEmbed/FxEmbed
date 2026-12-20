@@ -22,9 +22,26 @@ function firstErrorEntry(json: unknown): Record<string, unknown> | undefined {
   return asRecord(errors[0]);
 }
 
+/** Authentication, suspended/locked account, or rate-limit errors on a failed request. */
+export function isTwitterAccountError(json: unknown): boolean {
+  const code = firstErrorEntry(json)?.code;
+  return code === 32 || code === 64 || code === 88 || code === 89 || code === 215 || code === 326;
+}
+
 function firstErrorMessageIncludes(json: unknown, substr: string): boolean {
   const m = firstErrorEntry(json)?.['message'];
   return typeof m === 'string' && m.includes(substr);
+}
+
+const TEMPORARY_SUSPENSION_MESSAGE =
+  'Your account is suspended and is not permitted to access this feature.';
+
+/** Twitter's short-lived suspension on the account that made the request. */
+export function isTemporaryAccountSuspension(json: unknown): boolean {
+  return (
+    firstErrorEntry(json)?.code === 64 &&
+    firstErrorMessageIncludes(json, TEMPORARY_SUSPENSION_MESSAGE)
+  );
 }
 
 /**
@@ -69,13 +86,32 @@ export function jsonError(message: string, status: number): Response {
 }
 
 export type ClassifyOutcome =
-  { action: 'respond'; response: Response } | { action: 'ignore' } | { action: 'retry' };
+  | { action: 'respond'; response: Response }
+  | { action: 'ignore' }
+  /** `alert: false` still rotates to the next account, but does not page Discord. */
+  | { action: 'retry'; alert?: false };
 
-type RuleContext = { json: unknown; body: string; httpStatus: number };
+export type ClassifyAPIErrorOptions = {
+  /** Whether the credential used for this request is already marked `suspended` in the store. */
+  accountSuspended?: boolean;
+};
+
+type RuleContext = {
+  json: unknown;
+  body: string;
+  httpStatus: number;
+  accountSuspended: boolean;
+};
 
 type ErrorRule =
   | { match: (ctx: RuleContext) => boolean; log: string; disposition: 'ignore' }
-  | { match: (ctx: RuleContext) => boolean; log: string; disposition: 'retry' }
+  | {
+      match: (ctx: RuleContext) => boolean;
+      log: string;
+      disposition: 'retry';
+      /** When false (or returning false), rotate accounts without sending the exception Discord webhook. */
+      alert?: boolean | ((ctx: RuleContext) => boolean);
+    }
   | {
       match: (ctx: RuleContext) => boolean;
       log: string;
@@ -210,6 +246,17 @@ const ERROR_RULES: ErrorRule[] = [
     match: ({ json }) => parseSearchTimelineClientError(json) === 'query_too_long',
     disposition: 'ignore',
     log: 'SearchTimeline query exceeds max length (expected client error)'
+  },
+  {
+    match: ({ json }) => parseSearchTimelineClientError(json) === 'unknown_cursor',
+    disposition: 'ignore',
+    log: 'SearchTimeline unknown request cursor (expected client error)'
+  },
+  {
+    match: ({ json }) => isTemporaryAccountSuspension(json),
+    disposition: 'retry',
+    alert: ({ accountSuspended }) => !accountSuspended,
+    log: 'Temporary account suspension; trying the next account'
   }
 ];
 
@@ -232,9 +279,15 @@ export function applyNsfwViewerErrorPatch(json: unknown): void {
 export function classifyAPIErrors(
   json: unknown,
   decodedBody: string,
-  httpStatus: number
+  httpStatus: number,
+  options: ClassifyAPIErrorOptions = {}
 ): ClassifyOutcome {
-  const ctx: RuleContext = { json, body: decodedBody, httpStatus };
+  const ctx: RuleContext = {
+    json,
+    body: decodedBody,
+    httpStatus,
+    accountSuspended: Boolean(options.accountSuspended)
+  };
   const hasNsfw = decodedBody.includes('"reason":"NsfwViewerIsUnderage"');
   if (!(jsonHasTruthyErrorsProperty(json) || hasNsfw)) {
     return { action: 'ignore' };
@@ -258,7 +311,9 @@ export function classifyAPIErrors(
         };
       }
       if (rule.disposition === 'retry') {
-        return { action: 'retry' };
+        const shouldAlert =
+          typeof rule.alert === 'function' ? rule.alert(ctx) : rule.alert !== false;
+        return shouldAlert ? { action: 'retry' } : { action: 'retry', alert: false };
       }
       return { action: 'ignore' };
     }

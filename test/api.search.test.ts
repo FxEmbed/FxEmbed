@@ -1,9 +1,21 @@
-import { test, expect } from 'vitest';
+import { vi, test, expect } from 'vitest';
 import type { APITwitterStatus } from '../src/realms/api/schemas';
 import { TWITTER_SEARCH_RAW_QUERY_MAX_LENGTH } from '@fxembed/atmosphere/providers/twitter/searchErrors';
 import { app } from '../src/worker';
 import { botHeaders, twitterBaseUrl } from './helpers/data';
 import harness from './helpers/harness';
+
+// X search is switched off by default (see Experiment.TWITTER_SEARCH); exercise the live code path here.
+vi.mock('../src/experiments', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/experiments')>();
+  return {
+    ...actual,
+    experimentCheck: (experiment: import('../src/experiments').Experiment, condition = true) =>
+      experiment === actual.Experiment.TWITTER_SEARCH
+        ? condition
+        : actual.experimentCheck(experiment, condition)
+  };
+});
 
 test('API search rejects empty q with 400 and ApiQueryError shape', async () => {
   const result = await app.request(
@@ -164,6 +176,45 @@ test('API search returns 400 for upstream blocklisted query error', async () => 
   const body = (await result.json()) as { code?: number; message?: string };
   expect(body.code).toEqual(400);
   expect(body.message).toContain('blocked by X content controls');
+});
+
+test('API search returns 400 for an unknown upstream cursor', async () => {
+  const cursor = "{'top': None, 'bottom': None}";
+  const result = await app.request(
+    new Request(
+      `https://api.fxtwitter.com/2/search?q=unknown_cursor_error&cursor=${encodeURIComponent(cursor)}`,
+      {
+        method: 'GET',
+        headers: botHeaders
+      }
+    ),
+    undefined,
+    harness
+  );
+  expect(result.status).toEqual(400);
+  const body = (await result.json()) as { code?: number; message?: string; success?: boolean };
+  expect(body.code).toEqual(400);
+  expect(body.message).toEqual(`Unknown request cursor ${cursor}`);
+  expect(body.success).toBeUndefined();
+});
+
+test('API people search returns 400 for an unknown upstream cursor', async () => {
+  const cursor = "{'top': None, 'bottom': None}";
+  const result = await app.request(
+    new Request(
+      `https://api.fxtwitter.com/2/search/users?q=unknown_cursor_error&cursor=${encodeURIComponent(cursor)}`,
+      {
+        method: 'GET',
+        headers: botHeaders
+      }
+    ),
+    undefined,
+    harness
+  );
+  expect(result.status).toEqual(400);
+  const body = (await result.json()) as { code?: number; message?: string };
+  expect(body.code).toEqual(400);
+  expect(body.message).toEqual(`Unknown request cursor ${cursor}`);
 });
 
 test('API search returns 400 for upstream query too long error', async () => {

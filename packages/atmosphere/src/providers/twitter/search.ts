@@ -1,4 +1,5 @@
 import { buildLanguageHeaders } from '../../helpers/language.js';
+import { TwitterCacheTTL } from './cache-policy.js';
 import { buildAPITwitterStatus } from './processor.js';
 import { SearchTimelineQuery } from './graphql/queries.js';
 import { graphqlRequest } from './graphql/request.js';
@@ -462,6 +463,15 @@ export const searchAPI = async (
         cursor: cursor ?? null
       },
       headers: buildLanguageHeaders(language),
+      cache: {
+        namespace: 'search',
+        ttl: TwitterCacheTTL.search,
+        shouldCache: r =>
+          Array.isArray(
+            (r as TwitterSearchTimelineResponse)?.data?.search_by_raw_query?.search_timeline
+              ?.timeline?.instructions
+          )
+      },
       validator: (_response: unknown) => {
         if (isSearchTimelineClientErrorResponse(_response)) {
           return true;
@@ -477,7 +487,7 @@ export const searchAPI = async (
 
   const clientError = parseSearchTimelineClientError(response);
   if (clientError) {
-    return searchTimelineClientErrorToApiQueryError(clientError);
+    return searchTimelineClientErrorToApiQueryError(clientError, response);
   }
 
   if (!response?.data?.search_by_raw_query?.search_timeline?.timeline?.instructions) {
@@ -541,6 +551,15 @@ export const searchUsersAPI = async (
         cursor: cursor ?? null
       },
       headers: buildLanguageHeaders(language),
+      cache: {
+        namespace: 'searchUsers',
+        ttl: TwitterCacheTTL.searchUsers,
+        shouldCache: r =>
+          Array.isArray(
+            (r as TwitterSearchTimelineResponse)?.data?.search_by_raw_query?.search_timeline
+              ?.timeline?.instructions
+          )
+      },
       validator: (_response: unknown) => {
         if (isSearchTimelineClientErrorResponse(_response)) {
           return true;
@@ -556,7 +575,7 @@ export const searchUsersAPI = async (
 
   const clientError = parseSearchTimelineClientError(response);
   if (clientError) {
-    return searchTimelineClientErrorToApiQueryError(clientError);
+    return searchTimelineClientErrorToApiQueryError(clientError, response);
   }
 
   const instructions = response?.data?.search_by_raw_query?.search_timeline?.timeline?.instructions;

@@ -8,7 +8,7 @@ import { InputFlags } from '../../../types/types';
 import { isTwitterNumericStatusId } from '../../../helpers/utils';
 
 /* Handler for status request */
-export const statusRequest = async (c: Context) => {
+export const statusRequest = async (c: Context, isApi = false) => {
   const { handle, id, mediaNumber, language } = c.req.param();
   const numericStatusId = id?.match(/\d{2,20}/)?.[0];
   const url = new URL(c.req.url);
@@ -101,7 +101,7 @@ export const statusRequest = async (c: Context) => {
 
   const baseUrl = getBaseRedirectUrl(c);
 
-  if (Constants.API_HOST_LIST.includes(url.hostname)) {
+  if (isApi) {
     console.log('JSON API request');
     flags.api = true;
   }
