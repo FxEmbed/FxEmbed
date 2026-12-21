@@ -75,6 +75,7 @@ Set both `LLM_TRANSLATION_BASE_URL` and `LLM_TRANSLATION_MODEL` to enable it. Fo
 ```dotenv
 LLM_TRANSLATION_BASE_URL="http://localhost:8080/v1"
 LLM_TRANSLATION_MODEL="local"
+LLM_TRANSLATION_API_KEY=""
 ```
 
 Reasoning models are slow to translate while thinking is on. Most providers accept a request field to turn it off, which `LLM_TRANSLATION_EXTRA_BODY` can send, e.g. `{"chat_template_kwargs":{"enable_thinking":false}}` for llama.cpp and vLLM. Literal `<think>` markers copied from the source post are protected before translation and restored afterward. Generated `<think>…</think>` reasoning blocks are removed, including inline and repeated blocks, while preserving surrounding translation text. Responses that lose or duplicate protected source markers are rejected. A closing marker without an opening marker is preserved because it may be literal post content; use a server-side reasoning parser or disable thinking for servers that omit the opening marker. Unfinished blocks and responses marked as truncated are rejected so the existing fallback can run; unmarked text is preserved.
@@ -85,7 +86,7 @@ The endpoint attempt has a 10-second deadline covering both the request and resp
 
 The Docker image runs Wrangler locally. Put the required translation settings in a private `translation.dev.vars` file outside the Docker build context and mount it read-only at `/app/.dev.vars`, next to `wrangler.toml`. Keep the file out of source control and limit read access to its owner and the container user.
 
-With the default Wrangler `[build]` configuration, Wrangler rebuilds the bundle at startup and esbuild embeds any translation settings supplied in the container's process environment. The mounted Worker bindings take precedence over those compiled defaults. Supply API keys through the mounted file to keep them out of the generated bundle.
+With the default Wrangler `[build]` configuration, Wrangler rebuilds the bundle at startup and esbuild embeds any translation settings supplied in the container's process environment. The mounted Worker bindings take precedence over those compiled defaults. Omitted bindings fall back to the compiled values. For a keyless endpoint, set the API key binding to an empty string to clear any compiled key. Supply API keys through the mounted file to keep them out of the generated bundle.
 
 For Docker Compose, add a local override:
 
