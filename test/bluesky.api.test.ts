@@ -1040,7 +1040,8 @@ describe.each([
   test.each([
     ['unknown handle', 400, { error: 'InvalidRequest', message: 'Unable to resolve handle' }, 404],
     ['failed lookup', 500, { error: 'InternalServerError' }, 500],
-    ['lookup without a DID', 200, {}, 500]
+    ['lookup without a DID', 200, {}, 500],
+    ['null lookup', 200, null, 500]
   ])('%s does not request the list', async (_name, upstreamStatus, upstreamBody, expected) => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')

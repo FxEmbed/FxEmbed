@@ -556,7 +556,7 @@ export const fetchDidPostUri = async (
   if (repo.startsWith('did:')) {
     return { ok: true, uri: atUriForFeedPost(repo, rkey) };
   }
-  const result = await executeBlueskyXrpc<{ did?: string }>(
+  const result = await executeBlueskyXrpc<{ did?: string } | null>(
     'com.atproto.identity.resolveHandle',
     { handle: repo },
     opts
@@ -565,7 +565,7 @@ export const fetchDidPostUri = async (
     console.log('Bluesky resolveHandle failed', result.status, result.body?.slice?.(0, 200));
     return { ok: false, status: result.status };
   }
-  if (!result.data.did) {
+  if (!result.data?.did) {
     return { ok: false, status: 502 };
   }
   return { ok: true, uri: atUriForFeedPost(result.data.did, rkey) };
