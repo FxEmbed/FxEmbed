@@ -1,5 +1,5 @@
 import { Constants } from '../constants';
-import { sanitizeText, truncateWithEllipsis, wrapForeignLinks } from './utils';
+import { normalizeLinkHref, sanitizeText, truncateWithEllipsis, wrapForeignLinks } from './utils';
 import { escapeMarkdown, escapeMarkdownUrl, markdownBlockquote } from './markdown';
 
 const DISCORD_ARTICLE_MAX_LENGTH = 10000;
@@ -70,7 +70,8 @@ const collectInlineLinks = (block: TwitterArticleContentBlock, apiHost?: string)
   // Process URLs -> use the URL as the link (wrap for Telegram if apiHost provided)
   if (Array.isArray(data.urls)) {
     for (const url of data.urls as BlockDataEntitySpan[]) {
-      const href = apiHost ? wrapForeignLinks(url.text, apiHost) : url.text;
+      const target = normalizeLinkHref(url.text);
+      const href = apiHost ? wrapForeignLinks(target, apiHost) : target;
       links.push({
         fromIndex: url.fromIndex,
         toIndex: url.toIndex,

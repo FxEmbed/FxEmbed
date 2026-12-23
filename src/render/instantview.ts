@@ -2,7 +2,7 @@
 import i18next from 'i18next';
 import { Constants } from '../constants';
 import { getSocialTextIV } from '../helpers/socialproof';
-import { sanitizeText, wrapForeignLinks as wrapForeignLinksUtil } from '../helpers/utils';
+import { sanitizeText } from '../helpers/utils';
 import { DataProvider } from '../enum';
 import { getBranding } from '../helpers/branding';
 import { renderArticleToHtml } from '../helpers/article';
@@ -109,7 +109,7 @@ const formatDate = (date: Date, language: string): string => {
 const htmlifyLinks = (input: string): string => {
   const urlPattern = /\bhttps?:\/\/(\w+(-\w+)*\.)+[a-z]{2,}(:\d+)?(\/[-\w@:%_+.~#?&/=]*)?/gi;
   return input.replace(urlPattern, url => {
-    return `<a href="${wrapForeignLinks(url)}">${url}</a>`;
+    return `<a href="${url}">${url}</a>`;
   });
 };
 
@@ -194,10 +194,6 @@ const generateInlineAuthorHeader = (
   })}</i></h5>`;
 };
 
-const wrapForeignLinks = (url: string) => {
-  return wrapForeignLinksUtil(url, Constants.API_HOST_LIST[0]);
-};
-
 const generateStatusFooter = (
   status: APIStatus,
   isQuote = false,
@@ -242,7 +238,7 @@ const generateStatusFooter = (
             pfp: `<img src="${author.avatar_url?.replace('_200x200', '_400x400')}" alt="${i18next.t('ivProfilePictureAlt', { author: sanitizeText(author.name ?? '') })}" />`,
             location: author.location ? `📌 ${sanitizeText(author.location)}` : '',
             website: author.website
-              ? `🔗 <a rel="nofollow" href="${wrapForeignLinks(author.website.url)}">${sanitizeText(author.website.display_url ?? '')}</a>`
+              ? `🔗 <a rel="nofollow" href="${sanitizeText(author.website.url.replaceAll('&', '&amp;'))}">${sanitizeText(author.website.display_url ?? '')}</a>`
               : '',
             joined: author.joined ? `📆 ${formatDate(new Date(author.joined), language)}` : '',
             following: truncateSocialCount(author.following, language),
@@ -330,7 +326,8 @@ const generateStatus = (
       maxLength: undefined, // No limit for Telegram
       fullRenderer: true, // Render inline media for Telegram
       mediaEntities: twitterStatus.article.media_entities,
-      apiHost: Constants.API_HOST_LIST[0], // For wrapping foreign links
+      // Links are not wrapped through the API host: this deployment only serves the Slax Reader backend,
+      // which stores links for readers to open directly.
       photoUrlTransform: url => proxyTwitterPostPhotoUrl(url, proxyPbs)
     });
 
