@@ -1,5 +1,6 @@
 import { getBlueskyProviderEnv, getBlueskyProxyRuntime } from '../bluesky-runtime.js';
 import { getBlueskyAccessJwt, invalidateBlueskySession } from './session.js';
+import { atUriForFeedPost } from './uris.js';
 
 /** Per-upstream request cap for public AppView (fail fast, then try proxy PDS). */
 export const BLUESKY_UPSTREAM_TIMEOUT_MS = 3_000;
@@ -541,6 +542,33 @@ export const fetchFollows = async (
     console.log('Bluesky getFollows failed', result.status, result.body?.slice?.(0, 200));
   }
   return result;
+};
+
+/**
+ * AT URI for a feed post with a DID as the repo. `getLikes` and `getRepostedBy` answer 500 for a
+ * handle there, so handles are resolved first.
+ */
+export const fetchDidPostUri = async (
+  repo: string,
+  rkey: string,
+  opts?: BlueskyFetchOpts
+): Promise<{ ok: true; uri: string } | { ok: false; status: number }> => {
+  if (repo.startsWith('did:')) {
+    return { ok: true, uri: atUriForFeedPost(repo, rkey) };
+  }
+  const result = await executeBlueskyXrpc<{ did?: string }>(
+    'com.atproto.identity.resolveHandle',
+    { handle: repo },
+    opts
+  );
+  if (!result.ok) {
+    console.log('Bluesky resolveHandle failed', result.status, result.body?.slice?.(0, 200));
+    return { ok: false, status: result.status };
+  }
+  if (!result.data.did) {
+    return { ok: false, status: 502 };
+  }
+  return { ok: true, uri: atUriForFeedPost(result.data.did, rkey) };
 };
 
 export const fetchRepostedBy = async (
