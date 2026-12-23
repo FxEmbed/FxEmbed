@@ -238,7 +238,7 @@ const generateStatusFooter = (
             pfp: `<img src="${author.avatar_url?.replace('_200x200', '_400x400')}" alt="${i18next.t('ivProfilePictureAlt', { author: sanitizeText(author.name ?? '') })}" />`,
             location: author.location ? `📌 ${sanitizeText(author.location)}` : '',
             website: author.website
-              ? `🔗 <a rel="nofollow" href="${author.website.url}">${sanitizeText(author.website.display_url ?? '')}</a>`
+              ? `🔗 <a rel="nofollow" href="${sanitizeText(author.website.url.replaceAll('&', '&amp;'))}">${sanitizeText(author.website.display_url ?? '')}</a>`
               : '',
             joined: author.joined ? `📆 ${formatDate(new Date(author.joined), language)}` : '',
             following: truncateSocialCount(author.following, language),

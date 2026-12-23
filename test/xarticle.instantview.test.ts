@@ -1,10 +1,12 @@
 import { beforeAll, expect, test } from 'vitest';
+import { load } from 'cheerio/slim';
 import i18next from 'i18next';
 import icu from 'i18next-icu';
 import translationResources from '../i18n/resources';
 import { renderInstantView } from '../src/render/instantview';
 import { resolveStatusOgTitle } from '../src/embed/status';
 import type { APITwitterStatus } from '../src/realms/api/schemas';
+import '../src/strings';
 
 beforeAll(async () => {
   await i18next.use(icu).init({
@@ -164,4 +166,26 @@ test('article Instant View links point at their destinations, adding https to ba
   expect(html).toContain('href="https://LateCheckout.Agency"');
   expect(html).toContain('href="https://example.org/a?b=1"');
   expect(html).not.toContain('/2/hit');
+});
+
+test('Instant View preserves the author website URL when its HTML is parsed', () => {
+  const websiteUrl = 'https://example.org/?label=R&amp;D';
+  const post: APITwitterStatus = {
+    ...status,
+    article: undefined,
+    author: {
+      ...status.author,
+      website: { url: websiteUrl, display_url: 'Author website' }
+    }
+  };
+  const { text } = renderInstantView({
+    context: new Request('https://fxtwitter.com/yifanxu_ephai/status/2125852583998742662') as never,
+    status: post,
+    thread: { thread: [post], author: post.author } as never,
+    userAgent: 'TelegramBot (like TwitterBot)',
+    targetLanguage: 'en'
+  });
+
+  const page = load(text);
+  expect(page('a[rel="nofollow"]').attr('href')).toBe(websiteUrl);
 });
