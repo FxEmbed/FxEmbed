@@ -63,12 +63,13 @@ export const cacheMiddleware = (): MiddlewareHandler => async (c, next) => {
   const cache = caches.default;
 
   switch (request.method) {
-    case 'GET':
-      if (
+    case 'GET': {
+      const canUseResponseCache =
         !skipReadThroughCache &&
         !cacheUrl.pathname.startsWith('/api/v1/statuses') &&
-        !request.header('Cookie')?.includes('base_redirect')
-      ) {
+        !request.header('Cookie')?.includes('base_redirect');
+
+      if (canUseResponseCache) {
         /* cache may be undefined in tests */
         const cachedResponse = await cache.match(cacheKey);
 
@@ -82,7 +83,10 @@ export const cacheMiddleware = (): MiddlewareHandler => async (c, next) => {
 
       await next();
 
-      // eslint-disable-next-line no-case-declarations
+      if (!canUseResponseCache) {
+        return;
+      }
+
       const response = c.res.clone();
 
       /* Store the fetched response as cacheKey
@@ -97,6 +101,7 @@ export const cacheMiddleware = (): MiddlewareHandler => async (c, next) => {
       }
 
       return response;
+    }
     /* Telegram sends this from Webpage Bot, and Cloudflare sends it if we purge cache, and we respect it.
        PURGE is not defined in an RFC, but other servers like Nginx apparently use it. 
        

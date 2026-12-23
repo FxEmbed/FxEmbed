@@ -72,13 +72,18 @@ if (Array.isArray(twitterAccounts) && twitterAccounts.length > 0) {
         process.exit(1);
       }
     }
+    if (cred.suspended !== undefined && typeof cred.suspended !== 'boolean') {
+      console.error(`${id}: "suspended" must be a boolean when present`);
+      process.exit(1);
+    }
   }
 
   out.twitter = {
     accounts: twitterAccounts.map(cred => ({
       username: cred.username,
       authToken: cred.authToken,
-      csrfToken: cred.csrfToken
+      csrfToken: cred.csrfToken,
+      suspended: cred.suspended
     }))
   };
 }

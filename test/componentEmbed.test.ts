@@ -434,6 +434,13 @@ describe('component embed builder', () => {
     );
   });
 
+  test.each(['@other hello', '  @someone hello'])('omits the reply header for "%s"', text => {
+    const payload = build(makeStatus({ text, replying_to: { screen_name: 'other', status: '0' } }));
+    const [header, body] = textContent(payload);
+    expect(header).not.toContain('↩');
+    expect(body).toContain(text.trim().split(' ')[0]);
+  });
+
   test('reply and quote with media fallback', () => {
     const payload = build(
       makeStatus({

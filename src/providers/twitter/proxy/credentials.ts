@@ -88,6 +88,14 @@ export function getRandomTwitterAccount(): TwitterCredentials {
   return accounts[randomIndex];
 }
 
+export function getShuffledTwitterAccounts(): TwitterCredentials[] {
+  const accounts = credentialStore?.twitter?.accounts;
+  if (!accounts?.length) {
+    throw new Error('Twitter credentials not initialized or empty');
+  }
+  return shuffledCopy(accounts);
+}
+
 export function hasDecryptedCredentials(): boolean {
   return credentialStore !== null && (credentialStore.twitter?.accounts?.length ?? 0) > 0;
 }
