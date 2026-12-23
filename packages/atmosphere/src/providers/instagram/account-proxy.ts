@@ -3,6 +3,7 @@ import {
   privateApiRequest,
   type PrivateApiResult
 } from '../../helpers/private-api-request.js';
+import { chromeDesktopUserAgent as WEB_USER_AGENT } from '../../helpers/user-agent.js';
 import { getInstagramProviderEnv, getInstagramProxyRuntime } from '../instagram-runtime.js';
 import type { InstagramCredentials } from '../../types/proxy-credentials.js';
 import {
@@ -14,9 +15,6 @@ import {
   INSTAGRAM_ORIGIN,
   INSTAGRAM_WEB_APP_ID
 } from './constants.js';
-
-const WEB_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 /**
  * Per-request Instagram context. `credentialKey` is the worker's `CREDENTIAL_KEY` binding; without

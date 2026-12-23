@@ -83,6 +83,14 @@ const aboutAccountQuery = z.object({
   })
 });
 
+const captionsQuery = z.object({
+  captions: z.string().optional().openapi({
+    description:
+      "If truthy, add `captions` (X's caption tracks, uploaded or automatic, as WebVTT) to videos; costs extra upstream requests",
+    example: '1'
+  })
+});
+
 const langQuery = z.object({
   lang: z.string().optional().openapi({
     description:
@@ -101,12 +109,12 @@ export const statusV2Route = createRoute({
   path: '/2/status/{id}',
   summary: 'Get post',
   description:
-    'Returns one X/Twitter post by snowflake ID. Optional `about_account` / `aboutAccount` adds account metadata when present.',
+    'Returns one X/Twitter post by snowflake ID. Optional `about_account` / `aboutAccount` adds account metadata when present; `captions` adds video caption tracks.',
   request: {
     params: z.object({
       id: twitterStatusIdParam
     }),
-    query: aboutAccountQuery.merge(langQuery)
+    query: aboutAccountQuery.merge(langQuery).merge(captionsQuery)
   },
   responses: {
     200: {
@@ -222,12 +230,12 @@ export const threadV2Route = createRoute({
   path: '/2/thread/{id}',
   summary: 'Get unrolled thread',
   description:
-    'Same as `/2/status/{id}` but includes the conversation thread when available. Supports `about_account` / `aboutAccount`.',
+    'Same as `/2/status/{id}` but includes the conversation thread when available. Supports `about_account` / `aboutAccount` and `captions`.',
   request: {
     params: z.object({
       id: twitterStatusIdParam
     }),
-    query: aboutAccountQuery.merge(langQuery)
+    query: aboutAccountQuery.merge(langQuery).merge(captionsQuery)
   },
   responses: {
     200: {
@@ -272,7 +280,8 @@ export const conversationV2Route = createRoute({
         description: 'Pagination cursor from a prior response'
       }),
       ...aboutAccountQuery.shape,
-      ...langQuery.shape
+      ...langQuery.shape,
+      ...captionsQuery.shape
     })
   },
   responses: {

@@ -4,7 +4,7 @@ import type { SocialThread } from '../../types/api-status.js';
 import { AboutAccountQuery } from './graphql/queries.js';
 import { validateAboutAccountQuery } from './graphql/validators.js';
 import { graphQLOrchestrator, GraphQLOrchestratorResult } from './graphql/orchestrator.js';
-import { mergeAboutAccountData } from './profile.js';
+import { aboutAccountCachePolicy, mergeAboutAccountData } from './profile.js';
 import type { TwitterBuildHost } from './build-host.js';
 
 const collectScreenNames = (response: SocialThread): Map<string, string> => {
@@ -73,7 +73,8 @@ export const attachAboutAccountData = async (
     query: AboutAccountQuery,
     variables: { screenName },
     validator: validateAboutAccountQuery,
-    required: false
+    required: false,
+    cache: aboutAccountCachePolicy(screenName)
   }));
 
   const results = await graphQLOrchestrator(host, requests);

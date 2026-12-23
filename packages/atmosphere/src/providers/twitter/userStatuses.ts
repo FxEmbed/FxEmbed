@@ -13,6 +13,7 @@ import {
   UserTweetsQuery
 } from './graphql/queries.js';
 import { graphQLOrchestrator } from './graphql/orchestrator.js';
+import { TwitterCacheTTL } from './cache-policy.js';
 import {
   getFollowersFollowingInstructions,
   getProfileArticlesTimelineInstructions,
@@ -30,7 +31,9 @@ import { buildLanguageHeaders } from '../../helpers/language.js';
 import { isTombstone } from '../../helpers/tombstone.js';
 import {
   convertToApiUser,
+  dropScreenNameMapping,
   getTwitterUserRestIdByScreenName,
+  invalidateStaleScreenNameMapping,
   type ProfileHandleOrId
 } from './profile.js';
 import {
@@ -68,6 +71,7 @@ export const profileStatusesAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'tweets',
+      cache: { namespace: 'timeline:statuses', ttl: TwitterCacheTTL.timeline },
       required: true,
       headers: buildLanguageHeaders(language),
       methods: withReplies
@@ -108,13 +112,18 @@ export const profileStatusesAPI = async (
     }
   ]);
 
+  /* The id may have come from the long-lived screen name → id cache, so check it still fits */
+  const screenName = handleOrId.type === 'screenName' ? handleOrId.value : null;
+
   if (!results.tweets?.success) {
     console.error('Profile statuses timeline request failed', results.tweets?.error);
+    if (screenName) dropScreenNameMapping(host, screenName);
     return { code: 500, results: [], cursor: { top: null, bottom: null } };
   }
 
   const instructions = getProfileStatusesTimelineInstructions(results.tweets.data);
   if (!instructions) {
+    if (screenName) dropScreenNameMapping(host, screenName);
     return { code: 404, results: [], cursor: { top: null, bottom: null } };
   }
 
@@ -174,6 +183,19 @@ export const profileStatusesAPI = async (
       )
     ).filter((x): x is TimelineEntryTwitter => x !== null);
 
+    if (screenName) {
+      invalidateStaleScreenNameMapping(
+        host,
+        screenName,
+        userId,
+        builtResults.flatMap(entry =>
+          'type' in entry && entry.type === 'thread'
+            ? (entry.statuses as APITwitterStatus[]).map(st => st.author)
+            : [(entry as APITwitterStatus).author]
+        )
+      );
+    }
+
     return {
       code: 200,
       results: builtResults,
@@ -200,6 +222,15 @@ export const profileStatusesAPI = async (
   ).filter(
     (s): s is APITwitterStatus => s !== null && !isTombstone(s) && !(s as FetchResults)?.status
   );
+
+  if (screenName) {
+    invalidateStaleScreenNameMapping(
+      host,
+      screenName,
+      userId,
+      builtStatuses.map(st => st.author)
+    );
+  }
 
   return {
     code: 200,
@@ -337,6 +368,7 @@ export const profileArticlesAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'articles',
+      cache: { namespace: 'timeline:articles', ttl: TwitterCacheTTL.timeline },
       required: true,
       headers: buildLanguageHeaders(language),
       methods: [
@@ -423,6 +455,7 @@ export const profileMediaAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'media',
+      cache: { namespace: 'timeline:media', ttl: TwitterCacheTTL.timeline },
       required: true,
       headers: buildLanguageHeaders(language),
       query: UserMediaQuery,
@@ -564,6 +597,7 @@ const profileRelationshipListAPI = async (
   const results = await graphQLOrchestrator(host, [
     {
       key: 'list',
+      cache: { namespace: 'relationships', ttl: TwitterCacheTTL.relationships },
       required: true,
       methods,
       variables: {

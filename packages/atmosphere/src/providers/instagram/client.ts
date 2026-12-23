@@ -1,3 +1,4 @@
+import { chromeDesktopUserAgent as DEFAULT_UA } from '../../helpers/user-agent.js';
 import { withTimeout } from '../../helpers/with-timeout.js';
 import {
   INSTAGRAM_ASBD_ID,
@@ -9,9 +10,6 @@ import {
   INSTAGRAM_WEB_APP_ID
 } from './constants.js';
 import { extractLsdFromHtml } from './extractors.js';
-
-const DEFAULT_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export function readSetCookieNames(headers: Headers): Map<string, string> {
   const map = new Map<string, string>();

@@ -8,14 +8,12 @@ import { blueskyBuildHostFromContext } from '../providers/bluesky/build-host-ada
 import { Constants } from '../constants';
 import { getActivitySocialProof } from '../helpers/socialproof';
 import i18next from 'i18next';
-import icu from 'i18next-icu';
-import { escapeRegex } from '../helpers/utils';
+import { ensureI18nLanguage } from '../helpers/i18n';
+import { escapeRegex, startsWithMention } from '../helpers/utils';
 import { decodeSnowcode } from '../helpers/snowcode';
-import translationResources from '../../i18n/resources';
 import { Experiment, experimentCheck } from '../experiments';
 import { Context } from 'hono';
 import { shouldTranscodeGif } from '../helpers/giftranscode';
-import { normalizeLanguage } from '../helpers/language';
 import { constructTikTokVideo } from '@fxembed/atmosphere/providers/tiktok/conversation';
 import { constructInstagramPost } from '@fxembed/atmosphere/providers/instagram/post';
 import { renderArticleToHtml, DISCORD_ARTICLE_MAX_LENGTH } from '../helpers/article';
@@ -190,7 +188,7 @@ const getStatusText = (status: APIStatus): StatusTextResult => {
       })}</b><br>︀<br>${formatStatus(quoteText, status.quote)}</blockquote>`;
     }
   }
-  if (status.replying_to) {
+  if (status.replying_to && !startsWithMention(status.text)) {
     text = `<sub>↩ <a href="${status.replying_to.profile_url}" class="u-url mention">${status.replying_to.display_name ?? ''} (@${status.replying_to.screen_name})</a></sub><br>${text}`;
   }
   if (status.poll) {
@@ -419,7 +417,7 @@ export const handleActivity = async (
     thread = await constructTwitterThread(
       statusId,
       false,
-      twitterBuildHostFromContext(c),
+      { ...twitterBuildHostFromContext(c), isStatusEmbed: true },
       language ?? undefined,
       false
     );
@@ -458,11 +456,7 @@ export const handleActivity = async (
     return returnError(c, message);
   }
 
-  await i18next.use(icu).init({
-    lng: normalizeLanguage(language ?? thread.status.lang ?? 'en'),
-    resources: translationResources,
-    fallbackLng: 'en'
-  });
+  await ensureI18nLanguage(language ?? thread.status.lang ?? 'en');
 
   // Get status text and article media
   const statusResult = getStatusText(thread.status as APIStatus);
