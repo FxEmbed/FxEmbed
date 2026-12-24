@@ -37,7 +37,7 @@
 
 ## Docker
 
-FxEmbed is a Cloudflare Worker, so the Docker image runs the local Workers runtime through Wrangler rather than starting a plain Node.js server. The image uses `node:24-bookworm-slim` because Wrangler's `workerd` binary is glibc-linked and does not run reliably on Alpine/musl.
+FxEmbed is a Cloudflare Worker, so the Docker image runs the local Workers runtime through Wrangler rather than starting a plain Node.js server. The image uses a Debian-based `node` image (`bookworm-slim`) because Wrangler's `workerd` binary is glibc-linked and does not run reliably on Alpine/musl.
 
 Before building, copy and edit the local configuration files if you need custom domains, branding, or credentials:
 

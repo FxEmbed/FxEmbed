@@ -15,7 +15,7 @@ RUN npm ci
 
 FROM base AS build
 
-COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app ./
 COPY . .
 
 RUN test -f wrangler.toml || cp wrangler.example.toml wrangler.toml
