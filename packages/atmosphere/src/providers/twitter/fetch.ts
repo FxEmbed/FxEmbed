@@ -68,12 +68,8 @@ export const twitterFetch = async (
       body: ''
     } as RequestInit);
     const guestTokenRequestCacheDummy = new Request(`${env.apiRoot}/1.1/guest/activate.json`, {
-      method: 'GET',
-      cf: {
-        cacheEverything: true,
-        cacheTtl: env.guestTokenMaxAge
-      }
-    } as RequestInit);
+      method: 'GET'
+    });
     guestTokenState = { tokenHeaders, guestTokenRequest, guestTokenRequestCacheDummy };
     return guestTokenState;
   };

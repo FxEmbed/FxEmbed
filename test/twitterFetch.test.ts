@@ -43,3 +43,20 @@ test.each([false, true])(
     expect(lookup.headers.has('x-twitter-auth-type')).toBe(false);
   }
 );
+
+test('looks up the guest token in the real Workers cache', async () => {
+  const requests: Request[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    requests.push(request);
+    return Response.json(
+      request.url.endsWith('/guest/activate.json') ? { guest_token: '12345' } : { data: true }
+    );
+  });
+
+  const url = 'https://api.x.com/graphql/abc/TweetResultByRestId';
+  await expect(twitterFetch({ t: key => key }, { url })).resolves.toEqual({ data: true });
+
+  expect(requests).toHaveLength(2);
+  expect(requests[1]!.headers.get('x-guest-token')).toBe('12345');
+});
