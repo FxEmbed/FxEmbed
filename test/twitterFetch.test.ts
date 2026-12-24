@@ -41,5 +41,8 @@ test.each([false, true])(
     expect(csrf).toBeTruthy();
     expect(lookup.headers.get('cookie')).toContain(`ct0=${csrf}`);
     expect(lookup.headers.has('x-twitter-auth-type')).toBe(false);
+    // api.x.com rejects guest GraphQL requests without a browser User-Agent (HTTP 404, empty body).
+    expect(lookup.headers.get('user-agent')).toBeTruthy();
+    expect(lookup.headers.get('sec-ch-ua')).toBeTruthy();
   }
 );

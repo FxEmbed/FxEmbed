@@ -41,6 +41,7 @@ export const twitterFetch = async (
   let apiAttempts = 0;
   let newTokenGenerated = false;
   let wasAccountProxyDisabled = false;
+  const [userAgent, secChUa] = generateUserAgent();
 
   type GuestTokenState = {
     tokenHeaders: Record<string, string>;
@@ -51,7 +52,6 @@ export const twitterFetch = async (
 
   const getGuestTokenState = (): GuestTokenState => {
     if (guestTokenState) return guestTokenState;
-    const [userAgent, secChUa] = generateUserAgent();
     const tokenHeaders: Record<string, string> = {
       'Authorization': env.guestBearerToken,
       'User-Agent': userAgent,
@@ -83,7 +83,9 @@ export const twitterFetch = async (
 
   while (apiAttempts < API_ATTEMPTS) {
     const headers: Record<string, string> = {
-      Authorization: env.guestBearerToken,
+      'Authorization': env.guestBearerToken,
+      'User-Agent': userAgent,
+      'sec-ch-ua': secChUa,
       ...env.baseHeaders,
       ...(_headers ?? {})
     };
