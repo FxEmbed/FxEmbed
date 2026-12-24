@@ -375,13 +375,13 @@ test('Status activity quote and video', async () => {
 });
 
 test('Status activity community note', () => {
-  const text = 'A <b>note</b>\nexample.com/a…';
+  const text = 'A <b>note</b> &copy;\nexample.com/a…';
   const facets = [
-    { type: 'url', indices: [14, 28], replacement: 'https://example.com/a-long-path' }
+    { type: 'url', indices: [21, 35], replacement: 'https://example.com/a-long-path' }
   ];
 
   expect(generateCommunityNote({ text, facets })).toContain(
-    'A &lt;b&gt;note&lt;/b&gt;<br>︀︀<a href="https://example.com/a-long-path">example.com/a…</a></blockquote>'
+    'A &lt;b&gt;note&lt;/b&gt; &amp;copy;<br>︀︀<a href="https://example.com/a-long-path">example.com/a…</a></blockquote>'
   );
   expect(generateCommunityNote(null)).toEqual('');
 });

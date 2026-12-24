@@ -140,15 +140,17 @@ export const generateCommunityNote = (note: APITwitterStatus['community_note']):
     return '';
   }
 
+  const escape = (text: string) => escapeAngleBrackets(text.replaceAll('&', '&amp;'));
+
   let html = '';
   let lastIndex = 0;
   for (const facet of 'facets' in note ? note.facets : []) {
     const [start, end] = facet.indices;
-    html += escapeAngleBrackets(note.text.slice(lastIndex, start));
-    html += `<a href="${facet.replacement}">${escapeAngleBrackets(note.text.slice(start, end))}</a>`;
+    html += escape(note.text.slice(lastIndex, start));
+    html += `<a href="${facet.replacement}">${escape(note.text.slice(start, end))}</a>`;
     lastIndex = end;
   }
-  html += escapeAngleBrackets(note.text.slice(lastIndex));
+  html += escape(note.text.slice(lastIndex));
 
   return `<blockquote><b>⚠️ ${i18next.t('ivCommunityNoteHeader')}</b><br>${html.trim().replace(/\n/g, '<br>︀︀')}</blockquote>`;
 };
@@ -168,6 +170,7 @@ const getStatusText = (status: APIStatus): StatusTextResult => {
 
       // Prepend article title
       text = `<b>📰 ${twitterStatus.article.title}</b>${articleResult.html}`;
+      text += generateCommunityNote(twitterStatus.community_note);
 
       return { text, articleMedia: articleResult.collectedMedia };
     }
