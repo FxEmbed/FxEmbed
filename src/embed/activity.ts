@@ -135,6 +135,24 @@ interface StatusTextResult {
 
 const escapeAngleBrackets = (text: string) => text.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
+export const generateCommunityNote = (note: APITwitterStatus['community_note']): string => {
+  if (!note) {
+    return '';
+  }
+
+  let html = '';
+  let lastIndex = 0;
+  for (const facet of 'facets' in note ? note.facets : []) {
+    const [start, end] = facet.indices;
+    html += escapeAngleBrackets(note.text.slice(lastIndex, start));
+    html += `<a href="${facet.replacement}">${escapeAngleBrackets(note.text.slice(start, end))}</a>`;
+    lastIndex = end;
+  }
+  html += escapeAngleBrackets(note.text.slice(lastIndex));
+
+  return `<blockquote><b>⚠️ ${i18next.t('ivCommunityNoteHeader')}</b><br>${html.trim().replace(/\n/g, '<br>︀︀')}</blockquote>`;
+};
+
 const getStatusText = (status: APIStatus): StatusTextResult => {
   let text: string;
 
@@ -193,6 +211,9 @@ const getStatusText = (status: APIStatus): StatusTextResult => {
   }
   if (status.poll) {
     text += `${generatePoll(status.poll)}`;
+  }
+  if (status.provider === DataProvider.Twitter) {
+    text += generateCommunityNote((status as APITwitterStatus).community_note);
   }
   const socialProof = getActivitySocialProof(status);
   if (socialProof) {

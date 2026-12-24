@@ -1,5 +1,6 @@
 import { ActivityStatus } from '../src/types/types';
 import { app } from '../src/worker';
+import { generateCommunityNote } from '../src/embed/activity';
 import { expect, test } from 'vitest';
 import harness from './helpers/harness';
 import { botHeaders, twitterBaseUrl } from './helpers/data';
@@ -371,4 +372,16 @@ test('Status activity quote and video', async () => {
     name: 'Twitter for Android',
     website: null
   });
+});
+
+test('Status activity community note', () => {
+  const text = 'A <b>note</b>\nexample.com/a…';
+  const facets = [
+    { type: 'url', indices: [14, 28], replacement: 'https://example.com/a-long-path' }
+  ];
+
+  expect(generateCommunityNote({ text, facets })).toContain(
+    'A &lt;b&gt;note&lt;/b&gt;<br>︀︀<a href="https://example.com/a-long-path">example.com/a…</a></blockquote>'
+  );
+  expect(generateCommunityNote(null)).toEqual('');
 });
