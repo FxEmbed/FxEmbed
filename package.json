@@ -55,7 +55,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^4.1.12",
-    "wrangler": "^4.175.0"
+    "wrangler": "^4.176.0"
   },
   "dependencies": {
     "@fxembed/atmosphere": "*",
