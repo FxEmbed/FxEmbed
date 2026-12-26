@@ -32,7 +32,11 @@ export const linkFixerBluesky = (facets: BlueskyFacet[], text: string): string =
             unicodeText.slice(0, pos[0] + offset) +
             feature.uri +
             unicodeText.slice(pos[1] + offset);
-          offset += feature.uri.length - (pos[1] - pos[0]);
+          // Facet indices are UTF-8 byte offsets, so the shift from replacing
+          // a span has to be measured in bytes too: a URI containing
+          // non-ASCII characters is longer in bytes than in UTF-16 units,
+          // and using uri.length would misplace every following facet.
+          offset += new UnicodeString(feature.uri).length - (pos[1] - pos[0]);
         }
       }
     });
