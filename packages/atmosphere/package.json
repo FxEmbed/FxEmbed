@@ -120,7 +120,7 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.4",
-    "entities": "^7.0.1",
+    "entities": "^9.0.0",
     "zod": "^4.6.7"
   }
 }
