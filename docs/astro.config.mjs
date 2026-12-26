@@ -62,7 +62,11 @@ export default defineConfig({
         },
         {
           label: 'API Reference',
-          items: [{ label: 'Introduction', slug: 'api/introduction' }, ...openAPISidebarGroups]
+          items: [
+            { label: 'Introduction', slug: 'api/introduction' },
+            { label: 'MCP server', slug: 'api/mcp' },
+            ...openAPISidebarGroups
+          ]
         },
         {
           label: 'Deployment',

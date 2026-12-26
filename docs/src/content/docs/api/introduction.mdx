@@ -27,6 +27,10 @@ Bluesky / AT Protocol data, with response shapes aligned to the FxTwitter API wh
 - **Spec**: [FxBluesky API Reference](/api/bluesky/)
 - Posts, threads, conversations, profiles, search
 
+### MCP server
+
+Each API host also serves the same data as [Model Context Protocol](/api/mcp/) tools over Streamable HTTP: `https://api.fxtwitter.com/mcp`, `https://api.fxbsky.app/mcp`, and `https://api.atmosphere.tools/mcp`.
+
 ## Versioning
 
 All current endpoints are under the `/2/` path prefix (API v2). The legacy v1 endpoints (i.e., `/:handle/status/:id`) still work for backward compatibility but don't support all the latest features.

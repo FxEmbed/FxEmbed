@@ -9,6 +9,13 @@ export const cacheMiddleware = (): MiddlewareHandler => async (c, next) => {
   // https://developers.cloudflare.com/workers/examples/cache-api/
   let cacheUrl = new URL(request.url);
 
+  /* MCP endpoints (…/mcp) speak JSON-RPC over POST (and answer GET/DELETE/OPTIONS themselves).
+     Leave them alone: this cache layer only understands GET/HEAD/PURGE and would intercept
+     methods the MCP transport needs. */
+  if (/\/mcp\/?$/.test(cacheUrl.pathname)) {
+    return await next();
+  }
+
   // Disable caching for Discord for now because of https://github.com/FxEmbed/FxEmbed/issues/2025
   if (userAgent.includes('Discordbot') || userAgent.includes('Firefox/92')) {
     return await next();
