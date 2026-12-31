@@ -114,7 +114,7 @@ export const returnError = (c: Context, error: string): Response => {
       headers: [
         `<meta property="og:title" content="${branding.name}"/>`,
         `<meta property="og:description" content="${error}"/>`,
-        `<meta property="theme-color" content="${branding.color}"/>`
+        `<meta name="theme-color" content="${branding.color}"/>`
       ].join('')
     })
   ) as Response;
@@ -501,7 +501,7 @@ export const handleStatus = async (
   }
 
   if (!flags.gallery) {
-    headers.push(`<meta property="theme-color" content="${branding.color}"/>`);
+    headers.push(`<meta name="theme-color" content="${branding.color}"/>`);
     headers.push(`<meta property="twitter:title" content="${authorLabel}"/>`);
   }
 
