@@ -31,8 +31,7 @@ jobs:
       - name: Run ESLint
         run: npx eslint ./src
           --config eslint.config.mjs
-          --ext .js,.jsx,.ts,.tsx
-          --format @microsoft/eslint-formatter-sarif
+          --format ./node_modules/eslint-sarif-next/dist/index.js
           --output-file eslint-results.sarif
         continue-on-error: true
 
