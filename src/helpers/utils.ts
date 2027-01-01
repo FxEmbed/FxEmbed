@@ -64,9 +64,7 @@ export async function withTimeout<T>(
   const timeoutId = setTimeout(() => controller.abort(), timeout);
 
   try {
-    const result = await asyncTask(controller.signal);
-    clearTimeout(timeoutId);
-    return result;
+    return await asyncTask(controller.signal);
   } catch (error) {
     if ((error as Error).name === 'AbortError') {
       if (retries > 0) {
@@ -77,6 +75,8 @@ export async function withTimeout<T>(
     } else {
       throw error as Error;
     }
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
