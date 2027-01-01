@@ -60,7 +60,7 @@
   "dependencies": {
     "@fxembed/atmosphere": "*",
     "@hono/sentry": "^1.2.2",
-    "@hono/zod-openapi": "^1.6.5",
+    "@hono/zod-openapi": "^1.7.0",
     "hono": "^4.13.28",
     "i18next": "^27.2.16",
     "i18next-icu": "^2.7.1",
