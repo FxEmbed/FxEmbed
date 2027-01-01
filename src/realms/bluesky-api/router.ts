@@ -1,5 +1,9 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import { trimTrailingSlash } from 'hono/trailing-slash';
+import { handleMcpRequest } from '../../mcp/server';
+import { createInternalDispatcher, type InternalApiApp } from '../../mcp/dispatch';
+import { blueskyTools } from '../../mcp/catalog/bluesky';
 import { registerOpenApiJsonRoute } from '../api/openapi-json-route';
 import { apiOpenapiValidationHook } from '../api/openapi-validation-hook';
 import { Constants } from '../../constants';
@@ -55,6 +59,31 @@ blueskyApi.use('*', async (c, next) => {
 });
 
 blueskyApi.use(trimTrailingSlash());
+
+/**
+ * MCP (Model Context Protocol) endpoint: Streamable HTTP JSON-RPC on `/mcp` (and `/mcp/`).
+ * Tools call straight into this app, so MCP results match the REST API.
+ */
+const handleMcp = (c: Context) =>
+  handleMcpRequest(c.req.raw, {
+    serverInfo: {
+      name: 'fxbluesky',
+      title: 'FxBluesky API',
+      version: '2.0.0'
+    },
+    instructions:
+      'MCP interface for the FxBluesky API. Tools fetch Bluesky posts, threads, profiles, timelines, search results and trends. Results are the same JSON returned by api.fxbsky.app (see https://docs.fxembed.com/api/introduction).',
+    tools: blueskyTools,
+    dispatch: createInternalDispatcher(
+      blueskyApi as unknown as InternalApiApp,
+      c,
+      Constants.BLUESKY_API_HOST_ROOT,
+      'https://api.fxbsky.app'
+    )
+  });
+blueskyApi.all('/mcp', handleMcp);
+/* trimTrailingSlash only rewrites GET/HEAD, so a POST to `/mcp/` needs its own route. */
+blueskyApi.all('/mcp/', handleMcp);
 
 blueskyApi.openapi(blueskyStatusV2Route, blueskyStatusAPIRequest);
 blueskyApi.openapi(blueskyStatusRepostsV2Route, blueskyStatusRepostsAPIRequest);

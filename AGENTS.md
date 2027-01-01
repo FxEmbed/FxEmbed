@@ -15,6 +15,14 @@ This is the repository for FxEmbed, the home of FxTwitter, FixupX, and FxBluesky
 - **Proxy-relay OpenAPI (optional):** `npm run openapi:atmosphere` fetches public specs and writes `packages/atmosphere/src/relay/generated/`. Use `createRelayFetch` from `@fxembed/atmosphere` for `User-Agent` + API key injection.
 - **Self-hosting:** docs site `/deployment/atmosphere-transports/` — public-only, own proxy pool, relay to `https://api.fxtwitter.com` / `https://api.fxbsky.app`, or mixed. Mastodon / Twitter providers remain under `src/providers/*`; follow the Bluesky → `@fxembed/atmosphere` migration pattern when moving more code.
 
+## MCP endpoints
+
+- `src/mcp/` is a stateless MCP server over Streamable HTTP with JSON responses (no SSE stream, no sessions). `handleMcpRequest()` in `src/mcp/server.ts` handles `initialize`, `ping`, `tools/list`, `tools/call`; notifications get `202` with an empty body, `GET`/`DELETE` answer `405`, `OPTIONS` answers `204`.
+- Tool catalogs live in `src/mcp/catalog/` (`twitter.ts`, `bluesky.ts`, `tiktok.ts`). Tools are declared with `defineTool` (`src/mcp/tools.ts`): the zod input schema is emitted with `z.toJSONSchema`, `/2/...` path placeholders are filled from the arguments and every other argument becomes a query parameter. `catalog/atmosphere.ts` rebases the catalogs under `/2/twitter/…` (names prefixed `twitter_`) and `/2/bluesky/…`.
+- Mounted at `/mcp` on the `api` router (`api.fxtwitter.com/mcp`), the `bluesky-api` router (`api.fxbsky.app/mcp`) and the `atmosphere` router (`api.atmosphere.tools/mcp`). `createInternalDispatcher()` (`src/mcp/dispatch.ts`) calls the in-process Hono app, so MCP tool results are the same JSON as the REST API. On a host without a realm (local dev) use the realm prefixes: `/api/mcp`, `/blueskyapi/mcp`, `/atmosphere/mcp`.
+- `cacheMiddleware` in `src/caches.ts` skips paths ending in `/mcp` — the cache layer only understands GET/HEAD/PURGE methods and would otherwise intercept POST JSON-RPC.
+- Tests: `test/mcp.test.ts`. Docs: `docs/src/content/docs/api/mcp.mdx`.
+
 ## Environment variables
 
 Environment variables are generally set in .env, not in Wrangler, except for certain secrets such as CREDENTIAL_KEY. When adding an environment variable, you generally have to add them in the following places for them to be included correctly during a build:

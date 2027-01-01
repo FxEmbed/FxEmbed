@@ -1,5 +1,5 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { Context } from 'hono';
+import type { Context, ExecutionContext } from 'hono';
 import { trimTrailingSlash } from 'hono/trailing-slash';
 import { Constants } from '../../constants';
 import { Strings } from '../../strings';
@@ -12,6 +12,9 @@ import { registerMastodonAtmosphereRoutes } from '../../providers/mastodon/atmos
 import { registerThreadsAtmosphereRoutes } from '../../providers/threads/atmosphere-register';
 import { registerTikTokAtmosphereRoutes } from '../../providers/tiktok/atmosphere-register';
 import { tiktokVideoProxy, tiktokVideoProxyOptions } from '../tiktok/routes/proxy';
+import { handleMcpRequest } from '../../mcp/server';
+import { createInternalDispatcher, type InternalApiApp } from '../../mcp/dispatch';
+import { atmosphereTools } from '../../mcp/catalog/atmosphere';
 
 export const atmosphere = new OpenAPIHono({ defaultHook: apiOpenapiValidationHook });
 
@@ -52,6 +55,32 @@ const atmosphereRoot = async (c: Context) => {
 
 atmosphere.get('/', atmosphereRoot);
 
+/**
+ * MCP (Model Context Protocol) endpoint: Streamable HTTP JSON-RPC on `/mcp` (and `/mcp/`).
+ * The catalog is the union of the providers hosted here (X/Twitter, Bluesky, TikTok), with
+ * tools calling straight into this app so MCP results match the REST API.
+ */
+const handleMcp = (c: Context) =>
+  handleMcpRequest(c.req.raw, {
+    serverInfo: {
+      name: 'fxembed-atmosphere',
+      title: 'FxEmbed Atmosphere API',
+      version: '2.0.0'
+    },
+    instructions:
+      'MCP interface for the FxEmbed Atmosphere API. Tools cover X/Twitter (`twitter_*`), Bluesky (`get_bluesky_*`, `search_bluesky_*`) and TikTok (`get_tiktok_*`). Results are the same JSON returned by api.atmosphere.tools.',
+    tools: atmosphereTools,
+    dispatch: createInternalDispatcher(
+      atmosphere as unknown as InternalApiApp,
+      c,
+      Constants.ATMOSPHERE_API_HOST_ROOT,
+      'https://api.atmosphere.tools'
+    )
+  });
+atmosphere.all('/mcp', handleMcp);
+/* trimTrailingSlash only rewrites GET/HEAD, so a POST to `/mcp/` needs its own route. */
+atmosphere.all('/mcp/', handleMcp);
+
 registerMastodonAtmosphereRoutes(atmosphere);
 registerInstagramAtmosphereRoutes(atmosphere);
 registerThreadsAtmosphereRoutes(atmosphere);
@@ -66,6 +95,15 @@ registerTikTokAtmosphereRoutes(atmosphere);
 atmosphere.get('/proxy', tiktokVideoProxy);
 atmosphere.options('/proxy', tiktokVideoProxyOptions);
 
+/** `c.executionCtx` throws when the app is invoked without one (e.g. tests). */
+const executionCtxOf = (c: Context): ExecutionContext | undefined => {
+  try {
+    return c.executionCtx;
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * FxTwitter API v2 under `/2/twitter/…` — forward to the in-process `api` app (same handlers and
  * OpenAPI schemas as `api.fxtwitter.com`) so we do not register duplicate OpenAPI paths/schemas.
@@ -74,7 +112,7 @@ const forwardTwitterToApi = (c: Context) => {
   const apiPath = '/2' + c.req.path.slice('/2/twitter'.length);
   const u = new URL(c.req.url);
   u.pathname = apiPath;
-  return api.fetch(new Request(u, c.req.raw), c.env, c.executionCtx);
+  return api.fetch(new Request(u, c.req.raw), c.env, executionCtxOf(c));
 };
 atmosphere.all('/2/twitter/*', forwardTwitterToApi);
 
@@ -85,7 +123,7 @@ const forwardBlueskyToApi = (c: Context) => {
   const apiPath = '/2' + c.req.path.slice('/2/bluesky'.length);
   const u = new URL(c.req.url);
   u.pathname = apiPath;
-  return blueskyApi.fetch(new Request(u, c.req.raw), c.env, c.executionCtx);
+  return blueskyApi.fetch(new Request(u, c.req.raw), c.env, executionCtxOf(c));
 };
 atmosphere.all('/2/bluesky/*', forwardBlueskyToApi);
 

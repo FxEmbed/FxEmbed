@@ -1,0 +1,118 @@
+---
+title: MCP Server
+description: Call the FxEmbed APIs as Model Context Protocol (MCP) tools over Streamable HTTP.
+---
+
+Each API host also speaks the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), so MCP clients can call FxEmbed as tools. Tool calls run through the same in-process handlers as the REST API, so results match the JSON API exactly.
+
+## Endpoints
+
+| Endpoint                           | Tools                                                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `https://api.fxtwitter.com/mcp`    | FxTwitter (X/Twitter): `get_post`, `get_thread`, `get_profile`, `search_posts`, `get_trends`, …                     |
+| `https://api.fxbsky.app/mcp`       | FxBluesky (Bluesky): `get_bluesky_post`, `get_bluesky_thread`, `get_bluesky_profile`, `search_bluesky_posts`, …     |
+| `https://api.atmosphere.tools/mcp` | Atmosphere (multi-provider): `twitter_*`, Bluesky (`get_bluesky_*`, `search_bluesky_*`) and TikTok (`get_tiktok_*`) |
+
+The transport is **MCP Streamable HTTP** with `application/json` responses: POST JSON-RPC 2.0 messages to the endpoint. There is no SSE stream and no session — `GET` and `DELETE` answer `405`, and `OPTIONS` answers `204` with CORS headers.
+
+Like the REST API, requests must carry a `User-Agent` header, and the POST body must be `Content-Type: application/json`.
+
+Supported protocol revisions: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The revision is negotiated in `initialize`; later requests may send `MCP-Protocol-Version` (an unsupported value answers `400`).
+
+## Quick start
+
+```bash
+# initialize (capabilities, server info, protocol version)
+curl -X POST https://api.fxtwitter.com/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'User-Agent: my-mcp-client/1.0' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
+
+# list tools
+curl -X POST https://api.fxtwitter.com/mcp ... \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+
+# call a tool
+curl -X POST https://api.fxtwitter.com/mcp ... \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_post","arguments":{"id":"20"}}}'
+```
+
+A `tools/call` result carries the API response both as text and as `structuredContent`:
+
+```json
+{
+  "content": [{ "type": "text", "text": "{\"code\":200,\"status\":{...}}" }],
+  "structuredContent": { "code": 200, "status": { "...": "..." } },
+  "isError": false
+}
+```
+
+`notifications/initialized` (and other notifications) are acknowledged with `202 Accepted` and an empty body. `ping` returns `{}`.
+
+## FxTwitter tools
+
+Tool arguments mirror the API v2 path/query parameters (`id`, `handle`, `count`, `cursor`, `lang`, …).
+
+| Tool                    | API route                           |
+| ----------------------- | ----------------------------------- |
+| `get_post`              | `GET /2/status/{id}`                |
+| `get_post_reposts`      | `GET /2/status/{id}/reposts`        |
+| `get_post_quotes`       | `GET /2/status/{id}/quotes`         |
+| `get_thread`            | `GET /2/thread/{id}`                |
+| `get_conversation`      | `GET /2/conversation/{id}`          |
+| `get_profile`           | `GET /2/profile/{handle}`           |
+| `get_profile_about`     | `GET /2/profile/{handle}/about`     |
+| `get_profile_posts`     | `GET /2/profile/{handle}/statuses`  |
+| `get_profile_articles`  | `GET /2/profile/{handle}/articles`  |
+| `get_profile_media`     | `GET /2/profile/{handle}/media`     |
+| `get_profile_followers` | `GET /2/profile/{handle}/followers` |
+| `get_profile_following` | `GET /2/profile/{handle}/following` |
+| `search_posts`          | `GET /2/search`                     |
+| `search_users`          | `GET /2/search/users`               |
+| `get_typeahead`         | `GET /2/typeahead`                  |
+| `get_trends`            | `GET /2/trends`                     |
+
+## FxBluesky tools
+
+| Tool                            | API route                               |
+| ------------------------------- | --------------------------------------- |
+| `get_bluesky_post`              | `GET /2/status/{handle}/{rkey}`         |
+| `get_bluesky_post_reposts`      | `GET /2/status/{handle}/{rkey}/reposts` |
+| `get_bluesky_post_likes`        | `GET /2/status/{handle}/{rkey}/likes`   |
+| `get_bluesky_thread`            | `GET /2/thread/{handle}/{rkey}`         |
+| `get_bluesky_conversation`      | `GET /2/conversation/{handle}/{rkey}`   |
+| `get_bluesky_profile`           | `GET /2/profile/{handle}`               |
+| `get_bluesky_profile_followers` | `GET /2/profile/{handle}/followers`     |
+| `get_bluesky_profile_following` | `GET /2/profile/{handle}/following`     |
+| `get_bluesky_profile_media`     | `GET /2/profile/{handle}/media`         |
+| `get_bluesky_profile_likes`     | `GET /2/profile/{handle}/likes`         |
+| `get_bluesky_profile_posts`     | `GET /2/profile/{handle}/statuses`      |
+| `search_bluesky_posts`          | `GET /2/search`                         |
+| `search_bluesky_users`          | `GET /2/search/users`                   |
+| `get_bluesky_typeahead`         | `GET /2/typeahead`                      |
+| `get_bluesky_trends`            | `GET /2/trends`                         |
+
+## Atmosphere tools
+
+`api.atmosphere.tools/mcp` exposes the union of the providers hosted there: the FxTwitter tools prefixed `twitter_` (under `/2/twitter/…`), the FxBluesky tools as-is (under `/2/bluesky/…`), and the TikTok tools:
+
+| Tool                       | API route                                 |
+| -------------------------- | ----------------------------------------- |
+| `get_tiktok_post`          | `GET /2/tiktok/status/{id}`               |
+| `get_tiktok_profile`       | `GET /2/tiktok/profile/{handle}`          |
+| `get_tiktok_profile_posts` | `GET /2/tiktok/profile/{handle}/statuses` |
+| `get_tiktok_hashtag`       | `GET /2/tiktok/hashtag/{hashtag}`         |
+| `get_tiktok_music`         | `GET /2/tiktok/music/{id}`                |
+
+## Errors
+
+| Situation                                                        | Response                                                                                       |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Unknown tool or invalid/out-of-range tool arguments              | JSON-RPC error `-32602` (Invalid params)                                                       |
+| Unknown JSON-RPC method                                          | JSON-RPC error `-32601`                                                                        |
+| Malformed JSON body                                              | HTTP `400` with JSON-RPC error `-32700`                                                        |
+| API-level failure (not found, 503 while X search is disabled, …) | `tools/call` result with `isError: true` and the API's JSON in `content` / `structuredContent` |
+
+## Local development
+
+Without a `Host` header (e.g. `wrangler dev --local`), the MCP endpoints are reachable by realm path prefix: `/api/mcp`, `/blueskyapi/mcp` and `/atmosphere/mcp`.

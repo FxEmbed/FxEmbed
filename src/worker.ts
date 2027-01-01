@@ -278,6 +278,11 @@ app.get('/', c => {
       /api/...         FxTwitter API
       /blueskyapi/...  FxBluesky API
       /atmosphere/...  Atmosphere API (multi-provider)
+
+    MCP (Model Context Protocol) endpoints use Streamable HTTP over JSON-RPC (POST):
+      /api/mcp         FxTwitter tools (api.fxtwitter.com/mcp)
+      /blueskyapi/mcp  FxBluesky tools (api.fxbsky.app/mcp)
+      /atmosphere/mcp  Atmosphere tools: Twitter, Bluesky, TikTok (api.atmosphere.tools/mcp)
     `,
     200
   );

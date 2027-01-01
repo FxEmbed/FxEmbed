@@ -27,6 +27,9 @@ import {
 import { oembed } from './routes/oembed';
 import { linkHitRequest, linkGoRequest } from './hit';
 import { trimTrailingSlash } from 'hono/trailing-slash';
+import { handleMcpRequest } from '../../mcp/server';
+import { createInternalDispatcher, type InternalApiApp } from '../../mcp/dispatch';
+import { twitterTools } from '../../mcp/catalog/twitter';
 import {
   conversationV2Route,
   profileAboutV2Route,
@@ -62,6 +65,31 @@ api.use('*', async (c, next) => {
 });
 
 api.use(trimTrailingSlash());
+
+/**
+ * MCP (Model Context Protocol) endpoint: Streamable HTTP JSON-RPC on `/mcp` (and `/mcp/`).
+ * Tools call straight into this app, so MCP results match the REST API.
+ */
+const handleMcp = (c: Context) =>
+  handleMcpRequest(c.req.raw, {
+    serverInfo: {
+      name: 'fxtwitter',
+      title: 'FxTwitter API',
+      version: '2.0.0'
+    },
+    instructions:
+      'MCP interface for the FxTwitter API. Tools fetch X/Twitter posts, threads, profiles, timelines, search results and trends. Results are the same JSON returned by api.fxtwitter.com (see https://docs.fxembed.com/api/introduction).',
+    tools: twitterTools,
+    dispatch: createInternalDispatcher(
+      api as unknown as InternalApiApp,
+      c,
+      Constants.API_HOST_ROOT,
+      'https://api.fxtwitter.com'
+    )
+  });
+api.all('/mcp', handleMcp);
+/* trimTrailingSlash only rewrites GET/HEAD, so a POST to `/mcp/` needs its own route. */
+api.all('/mcp/', handleMcp);
 
 /* Private/internal, not listed in OpenAPI */
 api.get('/2/hit', linkHitRequest);
