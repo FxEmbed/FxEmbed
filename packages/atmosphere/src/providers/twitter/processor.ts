@@ -87,11 +87,15 @@ function expandedCardUrl(
 
 function birdwatchEntitiesToFacets(entities: BirdwatchEntity[], noteText: string): APIFacet[] {
   const facets: APIFacet[] = [];
+  /* Birdwatch indices count code points, so emoji before a link would shift it */
+  const chars = Array.from(noteText);
+  const toUtf16 = (index: number) => chars.slice(0, index).join('').length;
   for (const entity of entities) {
     if (entity?.ref?.type !== 'TimelineUrl') {
       continue;
     }
-    const { fromIndex, toIndex } = entity;
+    const fromIndex = toUtf16(entity.fromIndex);
+    const toIndex = toUtf16(entity.toIndex);
     facets.push({
       type: 'url',
       indices: [fromIndex, toIndex],
