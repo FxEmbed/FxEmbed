@@ -1,2 +1,4 @@
 .env*
 !.env.example
+.dev.vars*
+translation.dev.vars
