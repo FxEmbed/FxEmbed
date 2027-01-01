@@ -10,7 +10,7 @@
   "scripts": {
     "build:atmosphere": "npm run build -w @fxembed/atmosphere",
     "build": "npm run build:atmosphere && node esbuild.config.mjs",
-    "build-local": "node esbuild.config.mjs --no-sentry-upload",
+    "build-local": "npm run build:atmosphere && node esbuild.config.mjs --no-sentry-upload",
     "deploy": "wrangler deploy --no-bundle",
     "log": "wrangler tail",
     "tail": "wrangler tail",
