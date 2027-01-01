@@ -107,7 +107,7 @@
     "dist"
   ],
   "scripts": {
-    "prepare": "pnpm build",
+    "prepare": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('src/raw/vendor','dist/raw/vendor',{recursive:true})\"",
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
