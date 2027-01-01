@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, describe, test, vi } from 'vitest';
 import { app } from '../src/worker';
 import threadSingle from './fixtures/bluesky/thread-single.json';
 import threadMultiImage from './fixtures/bluesky/thread-multi-image.json';
@@ -794,12 +794,23 @@ test('GET /2/profile/{handle}/following maps invalid actor (400) to 404', async 
   expect(body.cursor.bottom).toBeNull();
 });
 
+const RESOLVED_DID = 'did:plc:postauthor';
+
+const resolvedHandle = () =>
+  new Response(JSON.stringify({ did: RESOLVED_DID }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' }
+  });
+
 test('GET /2/status/{handle}/{rkey}/reposts returns users, hydrates via getProfiles, cursor.bottom', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo) => {
     const u = typeof input === 'string' ? input : input.url;
+    if (u.includes('com.atproto.identity.resolveHandle')) return resolvedHandle();
     if (u.includes('app.bsky.feed.getRepostedBy')) {
       const urlObj = new URL(u);
-      expect(urlObj.searchParams.get('uri')).toBe('at://author.test/app.bsky.feed.post/rkeyrepost');
+      expect(urlObj.searchParams.get('uri')).toBe(
+        `at://${RESOLVED_DID}/app.bsky.feed.post/rkeyrepost`
+      );
       expect(urlObj.searchParams.get('limit')).toBe('20');
       return new Response(JSON.stringify(getRepostedBy), {
         status: 200,
@@ -844,6 +855,7 @@ test('GET /2/status/{handle}/{rkey}/reposts returns users, hydrates via getProfi
 test('GET /2/status/{handle}/{rkey}/reposts accepts count and cursor query params', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo) => {
     const u = typeof input === 'string' ? input : input.url;
+    if (u.includes('com.atproto.identity.resolveHandle')) return resolvedHandle();
     if (u.includes('app.bsky.feed.getRepostedBy')) {
       expect(u).toContain('limit=5');
       expect(u).toContain('cursor=page-two-token');
@@ -868,6 +880,7 @@ test('GET /2/status/{handle}/{rkey}/reposts accepts count and cursor query param
 test('GET /2/status/{handle}/{rkey}/reposts maps upstream not found to 404', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo) => {
     const u = typeof input === 'string' ? input : input.url;
+    if (u.includes('com.atproto.identity.resolveHandle')) return resolvedHandle();
     if (u.includes('app.bsky.feed.getRepostedBy')) {
       return new Response(
         JSON.stringify({ error: 'InvalidRequest', message: 'could not find repo' }),
@@ -894,9 +907,12 @@ test('GET /2/status/{handle}/{rkey}/reposts maps upstream not found to 404', asy
 test('GET /2/status/{handle}/{rkey}/likes returns users, hydrates via getProfiles, cursor.bottom', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo) => {
     const u = typeof input === 'string' ? input : input.url;
+    if (u.includes('com.atproto.identity.resolveHandle')) return resolvedHandle();
     if (u.includes('app.bsky.feed.getLikes')) {
       const urlObj = new URL(u);
-      expect(urlObj.searchParams.get('uri')).toBe('at://author.test/app.bsky.feed.post/rkeylikes');
+      expect(urlObj.searchParams.get('uri')).toBe(
+        `at://${RESOLVED_DID}/app.bsky.feed.post/rkeylikes`
+      );
       expect(urlObj.searchParams.get('limit')).toBe('20');
       return new Response(JSON.stringify(getLikes), {
         status: 200,
@@ -941,6 +957,7 @@ test('GET /2/status/{handle}/{rkey}/likes returns users, hydrates via getProfile
 test('GET /2/status/{handle}/{rkey}/likes accepts count and cursor query params', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo) => {
     const u = typeof input === 'string' ? input : input.url;
+    if (u.includes('com.atproto.identity.resolveHandle')) return resolvedHandle();
     if (u.includes('app.bsky.feed.getLikes')) {
       expect(u).toContain('limit=5');
       expect(u).toContain('cursor=page-two-token');
@@ -965,6 +982,7 @@ test('GET /2/status/{handle}/{rkey}/likes accepts count and cursor query params'
 test('GET /2/status/{handle}/{rkey}/likes maps upstream not found to 404', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo) => {
     const u = typeof input === 'string' ? input : input.url;
+    if (u.includes('com.atproto.identity.resolveHandle')) return resolvedHandle();
     if (u.includes('app.bsky.feed.getLikes')) {
       return new Response(
         JSON.stringify({ error: 'InvalidRequest', message: 'could not find repo' }),
@@ -986,6 +1004,64 @@ test('GET /2/status/{handle}/{rkey}/likes maps upstream not found to 404', async
   expect(body.code).toBe(404);
   expect(body.results).toEqual([]);
   expect(body.cursor.bottom).toBeNull();
+});
+
+describe.each([
+  ['likes', 'app.bsky.feed.getLikes', { likes: [] }],
+  ['reposts', 'app.bsky.feed.getRepostedBy', { repostedBy: [] }]
+])('GET /2/status/{handle}/{rkey}/%s handle resolution', (relation, method, emptyPage) => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' }
+    });
+
+  const request = (actor: string) =>
+    app.request(`https://api.fxbsky.app/2/status/${actor}/rkeyactor/${relation}`, {
+      headers: { 'User-Agent': 'FxEmbedTest/1.0' }
+    });
+
+  test('passes a DID through without a handle lookup', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo) => {
+      const u = typeof input === 'string' ? input : input.url;
+      if (u.includes(method)) {
+        expect(new URL(u).searchParams.get('uri')).toBe(
+          'at://did:plc:direct/app.bsky.feed.post/rkeyactor'
+        );
+        return json(emptyPage);
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    });
+
+    const res = await request('did:plc:direct');
+    expect(res.status).toBe(200);
+  });
+
+  test.each([
+    ['unknown handle', 400, { error: 'InvalidRequest', message: 'Unable to resolve handle' }, 404],
+    ['failed lookup', 500, { error: 'InternalServerError' }, 500],
+    ['lookup without a DID', 200, {}, 500],
+    ['null lookup', 200, null, 500]
+  ])('%s does not request the list', async (_name, upstreamStatus, upstreamBody, expected) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input: RequestInfo) => {
+        const u = typeof input === 'string' ? input : input.url;
+        if (u.includes('com.atproto.identity.resolveHandle')) {
+          expect(new URL(u).searchParams.get('handle')).toBe('missing.test');
+          return json(upstreamBody, upstreamStatus);
+        }
+        throw new Error(`Unexpected fetch: ${u}`);
+      });
+
+    const res = await request('missing.test');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('com.atproto.identity.resolveHandle');
+    expect(res.status).toBe(expected);
+    const body = (await res.json()) as { code: number; results: unknown[] };
+    expect(body.code).toBe(expected);
+    expect(body.results).toEqual([]);
+  });
 });
 
 test('GET /2/conversation ranks direct replies, excludes self-thread branch, paginates with cursor', async () => {

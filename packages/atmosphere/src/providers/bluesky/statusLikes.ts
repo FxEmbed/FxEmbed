@@ -1,8 +1,7 @@
 import type { APIUserListResults } from '../../types/api-schemas.js';
-import { fetchGetLikes, fetchProfilesDetailedBatched } from './client.js';
+import { fetchDidPostUri, fetchGetLikes, fetchProfilesDetailedBatched } from './client.js';
 import { blueskyProfileToApiUser } from './profile.js';
 import { blueskyProfileViewToApiUser } from './profileFollowers.js';
-import { atUriForFeedPost } from './uris.js';
 
 const userListNotFound = (): APIUserListResults => ({
   code: 404,
@@ -23,10 +22,16 @@ export const blueskyStatusLikesAPI = async (
   opts?: { credentialKey?: string }
 ): Promise<APIUserListResults> => {
   const fetchOpts = { credentialKey: opts?.credentialKey };
-  const uri = atUriForFeedPost(handle, rkey);
+  const post = await fetchDidPostUri(handle, rkey, fetchOpts);
+  if (!post.ok) {
+    if (post.status === 400 || post.status === 404) {
+      return userListNotFound();
+    }
+    return userListUpstreamError();
+  }
   const result = await fetchGetLikes(
     {
-      uri,
+      uri: post.uri,
       limit: options.count,
       cursor: options.cursor ?? undefined
     },
