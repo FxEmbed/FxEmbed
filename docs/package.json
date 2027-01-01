@@ -16,6 +16,6 @@
   "dependencies": {
     "@astrojs/starlight": "^0.43.4",
     "astro": "^7.5.3",
-    "starlight-openapi": "^0.27.2"
+    "starlight-openapi": "^0.27.3"
   }
 }
