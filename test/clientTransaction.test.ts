@@ -213,6 +213,27 @@ describe('ClientTransaction indices extraction', () => {
     expect(consoleLogs).toContain('Indices: 0,13,31,41');
   });
 
+  test('resolves x-web logical asset imports through the HTML import map', async () => {
+    const entryName = 'entry-client-importmap-EEEEEE.js';
+    const logicalMiddlewareUrl = ASSET('LogicalMiddleware.js');
+    const actualMiddlewareUrl = ASSET('ActualMiddleware.js');
+    const html = buildSyntheticHomeHtml(entryName).replace(
+      '</head>',
+      `<script type="importmap">${JSON.stringify({
+        imports: { [logicalMiddlewareUrl]: actualMiddlewareUrl }
+      })}</script></head>`
+    );
+    serve({
+      [HOME_URL]: html,
+      [`${XWEB_BASE}${entryName}`]: 'import"./assets/LogicalMiddleware.js";',
+      [actualMiddlewareUrl]: SYNTHETIC_MIDDLEWARE_CHUNK,
+      [ASSET('GeneratorStub.js')]: SYNTHETIC_GENERATOR_CHUNK
+    });
+
+    await ClientTransaction.create();
+    expect(consoleLogs).toContain('Indices: 0,13,31,41');
+  });
+
   test('still reads sign.o-*.js referenced directly from the entry (older layout)', async () => {
     const entryName = 'entry-client-legacy-direct-AAAAAA.js';
     serve({

@@ -88,6 +88,31 @@ function getHtmlAttr(tagAttrs: string, attrName: string): string | undefined {
   return raw.includes('&') ? decodeHTMLAttribute(raw) : raw;
 }
 
+/**
+ * x-web maps logical asset URLs to content-addressed files via an inline import
+ * map. Relative imports in the entry use the logical names, so fetch through the
+ * map before requesting any chunk.
+ */
+function parseImportMap(html: string, baseUrl: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const match = html.match(IMPORT_MAP_SCRIPT_REGEX);
+  if (!match?.[1]) return map;
+  try {
+    const parsed = JSON.parse(match[1]) as { imports?: Record<string, unknown> };
+    for (const [key, value] of Object.entries(parsed.imports ?? {})) {
+      if (typeof value !== 'string') continue;
+      try {
+        map.set(new URL(key, baseUrl).href, new URL(value, baseUrl).href);
+      } catch {
+        /* ignore malformed entry */
+      }
+    }
+  } catch {
+    /* ignore malformed import map */
+  }
+  return map;
+}
+
 const MIGRATION_REGEX =
   /(https?:\/\/(?:www\.)?(?:twitter|x)\.com(?:\/x)?\/migrate[/?]tok=[A-Za-z0-9%+/=_-]+)/;
 const META_REFRESH_REGEX = /<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh["']?[^>]*>/i;
@@ -185,6 +210,8 @@ const INDICES_REGEX = /\(\w\[(\d{1,2})\],\s*16\)/g;
 const STATIC_ASSET_IMPORT_REGEX = /(?:from|import)["']\.\/assets\/([A-Za-z0-9_-]+\.js)["']/g;
 const GENERATOR_IMPORT_REGEX =
   /import\(`\.\/([A-Za-z0-9_-]+\.js)`\)\.then\(\w+=>\w+\.default\(\)\)/;
+const IMPORT_MAP_SCRIPT_REGEX =
+  /<script\b[^>]*\btype\s*=\s*["']?importmap["']?[^>]*>([\s\S]*?)<\/script\s*>/i;
 const META_TAG_REGEX = /<meta\b([^>]*)>/gi;
 const ANIM_SVG_REGEX = /<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi;
 const SVG_TAG_REGEX = /<!--[\s\S]*?-->|<(\/?)([\w:-]+)\b([^>]*)>/g;
@@ -494,17 +521,14 @@ export class ClientTransaction {
       return cached;
     }
 
-    const { text: entryJs } = await cachedFetch(entryUrl, undefined, false, waitUntil);
+    const importMap = parseImportMap(html, entryUrl);
+    const resolveAssetUrl = (url: string) => importMap.get(url) ?? url;
+    const fetchUrlText = async (url: string) =>
+      (await cachedFetch(resolveAssetUrl(url), undefined, false, waitUntil)).text;
+    const entryJs = await fetchUrlText(entryUrl);
     const assetBase = entryUrl.slice(0, entryUrl.lastIndexOf('/') + 1);
     const fetchText = async (name: string) =>
-      (
-        await cachedFetch(
-          `${assetBase}assets/${name.replace(/^(\.\/)?(assets\/)?/, '')}`,
-          undefined,
-          false,
-          waitUntil
-        )
-      ).text;
+      fetchUrlText(`${assetBase}assets/${name.replace(/^(\.\/)?(assets\/)?/, '')}`);
 
     // Layout A (older): sign.o-*.js referenced from the entry or the sentry-filter chunk.
     let signName = entryJs.match(/sign\.o-[A-Za-z0-9_-]+\.js/)?.[0];
@@ -527,14 +551,23 @@ export class ClientTransaction {
     // imports for the transaction middleware and follow its lazy generator import.
     // Candidate fetches tolerate failures so one dead asset cannot abort the scan.
     const candidates = [
-      ...new Set([...entryJs.matchAll(STATIC_ASSET_IMPORT_REGEX)].map(m => m[1]))
+      ...new Set(
+        [...entryJs.matchAll(STATIC_ASSET_IMPORT_REGEX)].map(m => `${assetBase}assets/${m[1]}`)
+      )
     ];
-    const texts = await Promise.all(candidates.map(c => fetchText(c).catch(() => '')));
-    for (const text of texts) {
+    const modules = await Promise.all(
+      candidates.map(async url => ({
+        url,
+        text: await fetchUrlText(url).catch(() => '')
+      }))
+    );
+    for (const { url, text } of modules) {
       if (!text.includes('client-transaction-id')) continue;
       const chunk = text.match(GENERATOR_IMPORT_REGEX)?.[1];
       if (!chunk) continue;
-      const parsed = this.parseKeyByteIndices(await fetchText(chunk));
+      const moduleUrl = resolveAssetUrl(url);
+      const chunkUrl = new URL(`./${chunk}`, moduleUrl).href;
+      const parsed = this.parseKeyByteIndices(await fetchUrlText(chunkUrl));
       if (parsed) {
         await writeCachedEntryIndices(entryUrl, parsed, waitUntil);
         return parsed;
