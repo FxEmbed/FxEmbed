@@ -234,6 +234,50 @@ describe('ClientTransaction indices extraction', () => {
     expect(consoleLogs).toContain('Indices: 0,13,31,41');
   });
 
+  test('invalidates cached indices when the import map retargets chunks under the same entry URL', async () => {
+    const entryName = 'entry-client-importmap-cache-FFFFFF.js';
+    const logicalMiddlewareUrl = ASSET('LogicalMiddleware.js');
+    const logicalGeneratorUrl = ASSET('GeneratorStub.js');
+    const actualMiddlewareUrl = ASSET('ActualMiddlewareV1.js');
+    const generatorV1Url = ASSET('GeneratorV1.js');
+    const generatorV2Url = ASSET('GeneratorV2.js');
+
+    const withImportMap = (imports: Record<string, string>) =>
+      buildSyntheticHomeHtml(entryName).replace(
+        '</head>',
+        `<script type="importmap">${JSON.stringify({ imports })}</script></head>`
+      );
+
+    serve({
+      [HOME_URL]: withImportMap({
+        [logicalMiddlewareUrl]: actualMiddlewareUrl,
+        [logicalGeneratorUrl]: generatorV1Url
+      }),
+      [`${XWEB_BASE}${entryName}`]: 'import"./assets/LogicalMiddleware.js";',
+      [actualMiddlewareUrl]: SYNTHETIC_MIDDLEWARE_CHUNK,
+      [generatorV1Url]: signChunkFor(0, [13, 31, 41])
+    });
+
+    await ClientTransaction.create();
+    expect(consoleLogs).toContain('Indices: 0,13,31,41');
+
+    // Keep entryIndicesCache intact and simulate a fresh home fetch with an updated import map.
+    consoleLogs = [];
+    await caches.default.delete(HOME_URL);
+    serve({
+      [HOME_URL]: withImportMap({
+        [logicalMiddlewareUrl]: actualMiddlewareUrl,
+        [logicalGeneratorUrl]: generatorV2Url
+      }),
+      [`${XWEB_BASE}${entryName}`]: 'import"./assets/LogicalMiddleware.js";',
+      [actualMiddlewareUrl]: SYNTHETIC_MIDDLEWARE_CHUNK,
+      [generatorV2Url]: signChunkFor(3, [8, 19, 27])
+    });
+
+    await ClientTransaction.create();
+    expect(consoleLogs).toContain('Indices: 3,8,19,27');
+  });
+
   test('still reads sign.o-*.js referenced directly from the entry (older layout)', async () => {
     const entryName = 'entry-client-legacy-direct-AAAAAA.js';
     serve({

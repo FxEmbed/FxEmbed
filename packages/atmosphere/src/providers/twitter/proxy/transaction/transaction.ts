@@ -224,7 +224,7 @@ const GENERATOR_FAILURE_BACKOFF_MS = 60_000;
 
 let cachedGenerator: ClientTransaction | undefined;
 let generatorBackoffUntil = 0;
-/** Content-addressed entry URL -> [rowIndex, keyIndices] (immutable per x-web deploy). */
+/** Entry URL (with import-map digest when present) -> [rowIndex, keyIndices]. */
 const entryIndicesCache = new Map<string, [number, number[]]>();
 /** Incremented by resetClientTransactionCache() so tests stay isolated in Cache API. */
 let cacheEpoch = 0;
@@ -233,8 +233,24 @@ function stateCacheUrl(): string {
   return `${CTID_CACHE_ORIGIN}/v1/${cacheEpoch}/state`;
 }
 
-function entryIndicesCacheUrl(entryUrl: string): string {
-  return `${CTID_CACHE_ORIGIN}/v1/${cacheEpoch}/indices/${encodeURIComponent(entryUrl)}`;
+function entryIndicesCacheUrl(cacheKey: string): string {
+  return `${CTID_CACHE_ORIGIN}/v1/${cacheEpoch}/indices/${encodeURIComponent(cacheKey)}`;
+}
+
+async function entryIndicesCacheKey(
+  entryUrl: string,
+  importMap: Map<string, string>
+): Promise<string> {
+  if (importMap.size === 0) return entryUrl;
+  const serialized = [...importMap.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, value]) => `${key}\0${value}`)
+    .join('\n');
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(serialized))
+  );
+  const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${entryUrl}#importmap=${hex}`;
 }
 
 async function readCachedState(): Promise<ClientTransaction | null> {
@@ -514,14 +530,15 @@ export class ClientTransaction {
     );
     if (!entryMatch) return null;
     const entryUrl = entryMatch[0];
+    const importMap = parseImportMap(html, entryUrl);
+    const cacheKey = await entryIndicesCacheKey(entryUrl, importMap);
 
-    const cached = await readCachedEntryIndices(entryUrl);
+    const cached = await readCachedEntryIndices(cacheKey);
     if (cached) {
       console.log(`Indices: ${[cached[0], ...cached[1]]}`);
       return cached;
     }
 
-    const importMap = parseImportMap(html, entryUrl);
     const resolveAssetUrl = (url: string) => importMap.get(url) ?? url;
     const fetchUrlText = async (url: string) =>
       (await cachedFetch(resolveAssetUrl(url), undefined, false, waitUntil)).text;
@@ -542,7 +559,7 @@ export class ClientTransaction {
     if (signName) {
       const parsed = this.parseKeyByteIndices(await fetchText(signName));
       if (parsed) {
-        await writeCachedEntryIndices(entryUrl, parsed, waitUntil);
+        await writeCachedEntryIndices(cacheKey, parsed, waitUntil);
         return parsed;
       }
     }
@@ -569,7 +586,7 @@ export class ClientTransaction {
       const chunkUrl = new URL(`./${chunk}`, moduleUrl).href;
       const parsed = this.parseKeyByteIndices(await fetchUrlText(chunkUrl));
       if (parsed) {
-        await writeCachedEntryIndices(entryUrl, parsed, waitUntil);
+        await writeCachedEntryIndices(cacheKey, parsed, waitUntil);
         return parsed;
       }
     }
